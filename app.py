@@ -109,7 +109,8 @@ with tab_now:
             text, color = BADGE[s.status]
             col.metric(s.label, f"{s.value:.0f}°", help=f"Target {s.target[0]:g}–{s.target[1]:g}°, "
                        f"OK {s.acceptable[0]:g}–{s.acceptable[1]:g}°. Confidence in this range: {s.confidence}.")
-            col.markdown(f":{color}-badge[{text}]  \ntarget {s.target[0]:g}–{s.target[1]:g}°")
+            col.markdown(f":{color}-badge[{text}]  \ntarget {s.target[0]:g}–{s.target[1]:g}°  \n"
+                        f"OK {s.acceptable[0]:g}–{s.acceptable[1]:g}°")
 
         st.subheader("What to change, in order")
         for n, rec in enumerate(r.recommendations, 1):

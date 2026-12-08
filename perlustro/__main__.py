@@ -35,7 +35,8 @@ def main(argv=None) -> int:
           + (f"  Cadence: {a.cadence_rpm:.0f} rpm." if a.cadence_rpm else ""))
     print(f"\nCoach: {r.headline}\n")
     for s in r.scores:
-        rng = f"  (target {s.target[0]:g}-{s.target[1]:g})" if s.target else ""
+        rng = (f"  (target {s.target[0]:g}-{s.target[1]:g}, OK {s.acceptable[0]:g}-{s.acceptable[1]:g})"
+               if s.target else "")
         print(f"  {s.label:<40} {s.value:6.1f}° ±{a.spread.get(s.metric, 0):.1f}  "
               f"{STATUS_TEXT[s.status]}{rng}")
     if r.consistency:

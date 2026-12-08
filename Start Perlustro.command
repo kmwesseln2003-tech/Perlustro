@@ -3,6 +3,11 @@
 # The first start sets everything up and takes a few minutes.
 cd "$(dirname "$0")" || exit 1
 
+# Pick up the latest version of Perlustro, if online.
+if [ -d .git ]; then
+  git pull --ff-only -q 2>/dev/null && echo "Perlustro is up to date."
+fi
+
 # MediaPipe needs Python 3.9 to 3.12; use the newest suitable one we can find.
 PY=""
 for c in python3.12 python3.11 python3.10 python3 python3.9; do

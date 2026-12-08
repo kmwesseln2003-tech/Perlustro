@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import os
+
+# Quiet MediaPipe/TensorFlow Lite start-up chatter.
+os.environ.setdefault("GLOG_minloglevel", "2")
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
