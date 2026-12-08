@@ -43,6 +43,7 @@ class PoseTrack:
     detected: np.ndarray | None = None      # (N,) bool: a person was found in the frame
     brightness: np.ndarray | None = None    # (N,) mean grey level 0-255
     sharpness: np.ndarray | None = None     # (N,) variance of Laplacian on a 360 px wide copy
+    mask_area: np.ndarray | None = None     # (N,) rider silhouette area in pixels (if requested)
 
 
 def ensure_model(path: Path | None = None) -> Path:
@@ -67,6 +68,7 @@ def track_video(
     duration_s: float | None = 20.0,
     target_fps: float = 30.0,
     progress=None,
+    segmentation: bool = False,
 ) -> PoseTrack:
     """Track the rider's joints in `video_path`.
 
@@ -93,9 +95,11 @@ def track_video(
         num_poses=1,
         min_pose_detection_confidence=0.5,
         min_tracking_confidence=0.5,
+        output_segmentation_masks=segmentation,
     )
     rows: list[np.ndarray] = []
     idxs: list[int] = []
+    masks: list[float] = []
     bright: list[float] = []
     sharp: list[float] = []
     width = height = 0
@@ -115,6 +119,9 @@ def track_video(
                 bright.append(float(small.mean()))
                 sharp.append(float(cv2.Laplacian(small, cv2.CV_64F).var()))
                 arr = np.full((33, 3), np.nan)
+                if segmentation:
+                    sm = result.segmentation_masks
+                    masks.append(float((sm[0].numpy_view() > 0.5).sum()) if sm else np.nan)
                 if result.pose_landmarks:
                     for k, lm in enumerate(result.pose_landmarks[0]):
                         arr[k] = (lm.x * width, lm.y * height, lm.visibility)
@@ -143,4 +150,5 @@ def track_video(
         detected=~np.isnan(data[:, 0, 0]),
         brightness=np.array(bright),
         sharpness=np.array(sharp),
+        mask_area=np.array(masks) if segmentation else None,
     )

@@ -9,6 +9,7 @@ import cv2
 import pandas as pd
 import streamlit as st
 
+from perlustro import profile as profile_mod
 from perlustro.run import history, run
 
 ROOT = Path(__file__).resolve().parent
@@ -38,8 +39,24 @@ def video_length(path: Path) -> float:
     return n / fps
 
 
+PROFILE_PATH = OUTPUT / "profile.json"
+prof = profile_mod.load(PROFILE_PATH)
+
 # ---------------------------------------------------------------- choose video
 with st.sidebar:
+    with st.expander("Rider profile (for aero)", expanded=not prof.weight_kg):
+        st.caption("Stays on this Mac. Needed for the aero estimate and CFD model.")
+        h = st.number_input("Height (cm)", 140.0, 215.0, float(prof.height_cm or 180.0), 0.5)
+        w = st.number_input("Weight (kg)", 40.0, 140.0, float(prof.weight_kg or 75.0), 0.5)
+        pw = st.number_input("Arm-pad width, centre to centre (cm)", 0.0, 60.0, float(prof.pad_width_cm or 0.0), 0.5,
+                             help="Used to scale front-view videos in the aero position. 0 = unknown.")
+        hw = st.number_input("Hood width, centre to centre (cm)", 0.0, 60.0, float(prof.hood_width_cm or 0.0), 0.5,
+                             help="Used to scale front-view road videos. 0 = unknown.")
+        new = profile_mod.Profile(h, w, pw or None, hw or None)
+        if new != prof:
+            profile_mod.save(new, PROFILE_PATH)
+            prof = new
+
     st.header("1. Choose a video")
     default_folder = next((f for f in DEFAULT_FOLDERS if f.is_dir()), Path.home())
     folder = Path(st.text_input("Folder on this Mac", str(default_folder))).expanduser()
@@ -62,11 +79,8 @@ with st.sidebar:
                              min(15.0, max(3.0, length - start)), 1.0)
         view_label = st.radio("Camera view", ["Side", "Front"], horizontal=True)
         view = view_label.lower()
-        if view == "side":
-            mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
-            mode = "road" if mode_label.startswith("Road") else "triathlon"
-        else:
-            mode = "triathlon"
+        mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
+        mode = "road" if mode_label.startswith("Road") else "triathlon"
         side = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True) if view == "side" else "Auto"
         go = st.button("Analyse my fit", type="primary", use_container_width=True)
     else:
@@ -83,11 +97,12 @@ with tab_now:
         st.info("Choose a video in the sidebar to begin.")
 
     if go:
+        st.session_state.pop("cfd_zip", None)
         bar = st.progress(0.0, text="Tracking your joints…")
         try:
             st.session_state.result = run(
                 video, mode=mode, view=view, start_s=start, duration_s=duration, side=None if side == "Auto" else side,
-                out_root=OUTPUT, progress=lambda f: bar.progress(min(f, 1.0), text="Tracking your joints…"),
+                out_root=OUTPUT, profile=prof, progress=lambda f: bar.progress(min(f, 1.0), text="Tracking your joints…"),
             )
         except Exception as e:  # show any problem in plain words
             bar.empty()
@@ -147,6 +162,55 @@ with tab_now:
                 st.markdown(f"**{n}. {rec.area}**")
                 st.caption(rec.why)
                 st.write(rec.action or "Looks good. Nothing to change here.")
+
+        st.subheader("Aero estimate")
+        if r.aero:
+            e = r.aero
+            a1, a2, a3 = st.columns(3)
+            a1.metric("Frontal area", f"{e.frontal_area_m2:.3f} m²")
+            a2.metric("Estimated CdA", f"{e.cda_low:.2f}–{e.cda_high:.2f} m²")
+            watts = 0.5 * 1.2 * (40 / 3.6) ** 3 * e.cda_mid
+            a3.metric("Power to beat air drag at 40 km/h", f"≈{watts:.0f} W")
+            st.caption(f"From the {e.method}. Rough numbers for comparing positions filmed the same way; "
+                       "typical CdA is 0.23–0.26 for an aggressive TT position and 0.27–0.30 for a moderate one.")
+            for n in e.notes:
+                st.info(n)
+        elif r.view == "front":
+            st.info("Add your arm-pad width (aero) or hood width (road) in **Rider profile** to measure "
+                    "frontal area from this front view, then analyse again.")
+        else:
+            st.info("Add your weight in **Rider profile** to get an aero estimate, then analyse again.")
+
+        if r.view == "side":
+            with st.expander("Export a 3D model for CFD (OpenFOAM)", expanded=bool(st.session_state.get("cfd_zip"))):
+                st.caption("Builds a rough rider + bike shape posed from this video, plus a ready-to-run "
+                           "OpenFOAM case. Use it to compare positions, not for absolute drag.")
+                angles = st.multiselect("Crank angles", [0, 45, 90, 135], default=[0],
+                                        help="0 = cranks level with this side's foot forward. Several angles "
+                                             "give a drag-through-the-pedal-stroke profile.")
+                cores = st.slider("CPU cores for OpenFOAM", 1, 12, 4)
+                if st.button("Build CFD model", disabled=not angles):
+                    from perlustro import cfd, openfoam
+                    import shutil
+                    with st.spinner("Building geometry and OpenFOAM cases…"):
+                        root = r.out_dir / "cfd"
+                        for ang in angles:
+                            d = root / f"crank_{ang:03d}"
+                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang)
+                            import trimesh
+                            area = cfd.projected_area(trimesh.load(paths["rider"]))
+                            openfoam.write_case(paths["rider_bike"], d / "openfoam_case", area, cores=cores)
+                        zip_path = shutil.make_archive(str(r.out_dir / "perlustro_cfd"), "zip", root)
+                    st.session_state.cfd_zip = zip_path
+                if st.session_state.get("cfd_zip"):
+                    z = Path(st.session_state.cfd_zip)
+                    st.success(f"Saved to {z.parent / 'cfd'}")
+                    st.download_button("Download CFD files (.zip)", z.read_bytes(), file_name=z.name)
+                    st.code(f'cd "{z.parent / "cfd" / "crank_000" / "openfoam_case"}"\n'
+                            "docker run --rm -it -v \"$PWD\":/home/openfoam/case -w /home/openfoam/case \\\n"
+                            "  opencfd/openfoam-default:2406 \\\n"
+                            "  bash -c 'source /usr/lib/openfoam/openfoam2406/etc/bashrc && ./Allrun'",
+                            language="bash")
 
         st.subheader("Your position")
         i1, i2 = st.columns(2)
@@ -209,6 +273,11 @@ with tab_history:
                     "Before status": BADGE[bm[m["metric"]]["status"]][0],
                     "After status": BADGE[m["status"]][0],
                 })
+            if before.get("aero") and after.get("aero"):
+                b, a_ = before["aero"]["cda_mid"], after["aero"]["cda_mid"]
+                rows.append({"Measurement": "Estimated CdA (m²)", "Before": round(b, 3), "After": round(a_, 3),
+                             "Change": round(a_ - b, 3), "Target": "lower is faster",
+                             "Before status": "", "After status": ""})
             st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
             better = sum(1 for m in after["metrics"] if m["metric"] in bm and m["status"] == "in_target"
                          and bm[m["metric"]]["status"] != "in_target")

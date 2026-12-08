@@ -183,3 +183,25 @@ def test_calibration_offset_shifts_knee_only():
     assert cal["knee_extension_bdc"] == pytest.approx(raw["knee_extension_bdc"] - 5, abs=1e-6)
     assert cal["hip_angle_fitter"] == pytest.approx(raw["hip_angle_fitter"], abs=1e-6)
     assert rules.load_offsets()["knee"] == -5.0
+
+
+def test_aero_side_estimate_in_plausible_range():
+    from perlustro import aero
+    e = aero.from_side(15, 78, 75)
+    assert 0.28 < e.frontal_area_m2 < 0.36
+    assert 0.18 < e.cda_low < e.cda_high < 0.32
+    assert aero.from_side(45, 74, 75).frontal_area_m2 > e.frontal_area_m2
+
+
+def test_cfd_export_is_watertight(tmp_path):
+    import trimesh
+    from perlustro import cfd, openfoam
+    track, _ = synthetic_track()
+    a = analysis.analyse(track, rules.measures(rules.load_rules()))
+    paths = cfd.export(a, 1.80, tmp_path / "geo")
+    for p in paths.values():
+        assert trimesh.load(p).is_watertight
+    case = openfoam.write_case(paths["rider_bike"], tmp_path / "case", 0.35)
+    for f in ("system/snappyHexMeshDict", "system/blockMeshDict", "0.orig/U", "Allrun",
+              "constant/triSurface/rider.stl"):
+        assert (case / f).exists(), f
