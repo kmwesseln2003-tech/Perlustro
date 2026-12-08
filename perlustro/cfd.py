@@ -30,7 +30,7 @@ HIP_JOINT_HALF = 0.05      # hip joint centre to midline
 FOOT_HALF = 0.085          # pedal stance (Q-factor) half width, metres
 SHOULDER_W = 0.259         # outer shoulder (biacromial) width
 # Radii (fraction of height), rough averages for trained cyclists.
-R_THIGH, R_SHANK, R_UARM, R_FARM, R_HEAD, R_NECK = 0.040, 0.026, 0.022, 0.017, 0.058, 0.028
+R_THIGH, R_SHANK, R_UARM, R_FARM, R_HEAD, R_NECK = 0.0475, 0.0325, 0.025, 0.021, 0.058, 0.028
 TORSO_HALF_WIDTH, TORSO_HALF_DEPTH = 0.095, 0.062
 
 

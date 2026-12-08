@@ -11,23 +11,35 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-SEGMENTS = {  # name -> (joint a, joint b, where along a->b to measure)
-    "thigh": ("hip", "knee", 0.5),
-    "calf": ("knee", "ankle", 0.35),
-    "upper_arm": ("shoulder", "elbow", 0.5),
-    "forearm": ("elbow", "wrist", 0.4),
-    "chest": ("hip", "shoulder", 0.7),
+SEGMENTS = {  # name -> (joint a, joint b, points along a->b to measure)
+    "thigh": ("hip", "knee", (0.45, 0.55, 0.65)),
+    "calf": ("knee", "ankle", (0.25, 0.35, 0.45)),
+    "upper_arm": ("shoulder", "elbow", (0.55, 0.65, 0.75)),
+    "forearm": ("elbow", "wrist", (0.3, 0.4, 0.5)),
+    "chest": ("hip", "shoulder", (0.6, 0.7, 0.8)),
 }
+# Overlaps with another body part only ever make a reading too big, so the
+# true thickness is near the low end of many readings.
+PERCENTILE = {"chest": 50, "thigh": 15, "calf": 15, "upper_arm": 15, "forearm": 25}
 
 
-def _mask(frame, model_path):
-    from mediapipe import Image, ImageFormat
+def _landmarker(model_path):
     from mediapipe.tasks.python import BaseOptions
     from mediapipe.tasks.python.vision import PoseLandmarker, PoseLandmarkerOptions, RunningMode
     opts = PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(model_path)),
                                  running_mode=RunningMode.IMAGE, num_poses=1, output_segmentation_masks=True)
-    with PoseLandmarker.create_from_options(opts) as lm:
+    return PoseLandmarker.create_from_options(opts)
+
+
+def _mask(frame, model_path=None, lm=None):
+    from mediapipe import Image, ImageFormat
+    own = lm is None
+    lm = lm or _landmarker(model_path)
+    try:
         res = lm.detect(Image(image_format=ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+    finally:
+        if own:
+            lm.close()
     if not res.segmentation_masks:
         return None
     return np.squeeze(res.segmentation_masks[0].numpy_view()) > 0.5
@@ -58,28 +70,30 @@ def _width_across(mask, a, b, t, max_len):
 
 
 def measure(video_path, frame_indices, joints, positions, scale_m_per_px, model_path=None):
-    """Thickness in metres for each segment, median over the given analysed positions."""
+    """Thickness in metres per segment: a low percentile of readings at several
+    points along each segment, over many frames."""
     from .pose import ensure_model
     from .overlay import read_frame
-    model = ensure_model(model_path)
     found = {k: [] for k in SEGMENTS}
-    for i in positions:
-        frame = read_frame(video_path, int(frame_indices[i]))
-        m = _mask(frame, model)
-        if m is None:
-            continue
-        for name, (ja, jb, t) in SEGMENTS.items():
-            a, b = joints[ja][i], joints[jb][i]
-            seg_len = np.linalg.norm(np.asarray(b) - np.asarray(a))
-            wpx = _width_across(m, a, b, t, max_len=int(seg_len))
-            if not np.isnan(wpx):
-                found[name].append(wpx * scale_m_per_px)
-    return {k: float(np.median(v)) for k, v in found.items() if v}
+    with _landmarker(ensure_model(model_path)) as lm:
+        for i in positions:
+            frame = read_frame(video_path, int(frame_indices[i]))
+            m = _mask(frame, lm=lm)
+            if m is None:
+                continue
+            for name, (ja, jb, ts) in SEGMENTS.items():
+                a, b = joints[ja][i], joints[jb][i]
+                seg_len = np.linalg.norm(np.asarray(b) - np.asarray(a))
+                for t in ts:
+                    wpx = _width_across(m, a, b, t, max_len=int(seg_len))
+                    if not np.isnan(wpx):
+                        found[name].append(wpx * scale_m_per_px)
+    return {k: float(np.percentile(v, PERCENTILE[k])) for k, v in found.items() if len(v) >= 5}
 
 
 # Expected diameters as a fraction of height (2 x the radii used in cfd.py),
 # used to throw away readings where limbs overlap each other or the torso.
-EXPECTED = {"thigh": 0.080, "calf": 0.052, "upper_arm": 0.044, "forearm": 0.034, "chest": 0.124}
+EXPECTED = {"thigh": 0.095, "calf": 0.065, "upper_arm": 0.050, "forearm": 0.042, "chest": 0.130}
 
 
 def body_from_outline(measured: dict, height_m: float) -> tuple[dict, dict]:
@@ -93,7 +107,7 @@ def body_from_outline(measured: dict, height_m: float) -> tuple[dict, dict]:
            "forearm": "forearm_circ", "chest": "chest_depth"}
     for seg, d in measured.items():
         exp = EXPECTED[seg] * height_m
-        if 0.6 * exp <= d <= 1.4 * exp:
+        if 0.6 * exp <= d <= 1.5 * exp:
             body[key[seg]] = d if seg == "chest" else np.pi * d
         else:
             rejected[seg] = d

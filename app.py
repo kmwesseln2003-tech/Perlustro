@@ -224,7 +224,7 @@ with tab_now:
                             scale = (cfd.THIGH + cfd.SHANK) * prof.height_cm / 100 / px
                             n = len(r.frame_indices)
                             got = silhouette.measure(r.video, r.frame_indices, J,
-                                                     list(range(0, n, max(1, n // 6)))[:6], scale)
+                                                     list(range(0, n, max(1, n // 40))), scale)
                             body, rejected = silhouette.body_from_outline(got, prof.height_cm / 100)
                             st.session_state.outline = (body, rejected)
                         body.update(prof.body())   # tape measurements win
