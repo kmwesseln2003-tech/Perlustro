@@ -1,0 +1,196 @@
+# Perlustro fit rules: road position, hands on the hoods, side view.
+#
+# Same conventions as tri_tt_ranges.yaml: INCLUDED angles in degrees
+# (180 = straight), measured dynamically while pedalling.
+
+version: 1
+position: road_hoods
+
+metrics:
+
+  knee_extension_bdc:
+    label: Knee angle at the bottom of the stroke
+    description: Most open knee angle across the pedal stroke (bottom dead centre).
+    landmarks: [hip, knee, ankle]
+    measure: max_over_stroke
+    target: [140, 148]
+    acceptable: [137, 150]
+    confidence: high
+    sources: [bini_2019_review, holliday_swart_2021, slowtwitch_retul_goniometer]
+    notes: >
+      Research gives dynamic knee flexion of about 33-43 deg at easy effort and
+      30-40 deg at hard effort (included angle about 137-150). Riders tend to
+      extend more at high power, so record at race effort.
+    advice:
+      too_low: >
+        Knee stays too bent at the bottom. Saddle may be too low (or too far
+        forward). Try raising the saddle 2-3 mm and re-test.
+      too_high: >
+        Leg is close to straight at the bottom, which can mean rocking hips or
+        reaching for the pedal. Try lowering the saddle 2-3 mm and re-test.
+
+  knee_flexion_tdc:
+    label: Knee angle at the top of the stroke
+    description: Most closed knee angle across the pedal stroke (top dead centre).
+    landmarks: [hip, knee, ankle]
+    measure: min_over_stroke
+    target: [65, 75]
+    acceptable: [62, 80]
+    confidence: low
+    sources: [slowtwitch_forum_retul_knee]
+    notes: >
+      Fitters commonly quote about 110 deg of knee FLEXION at the top from
+      motion capture, which is an included angle of about 70 deg. Driven mostly
+      by saddle height and crank length.
+    advice:
+      too_low: >
+        Knee is very closed at the top, which loads the knee and closes the hip.
+        Check saddle height first; if that is right, shorter cranks (many TT
+        riders use 165 mm or less) open this up.
+      too_high: >
+        Knee is quite open at the top; usually a side effect of a high saddle.
+        Check the bottom-of-stroke knee angle.
+
+  closed_hip_tdc:
+    label: Hip angle at the top of the stroke
+    description: Smallest shoulder-hip-knee angle across the stroke (top dead centre).
+    landmarks: [shoulder, hip, knee]
+    measure: min_over_stroke
+    target: [55, 65]
+    acceptable: [50, 70]
+    confidence: low
+    sources: [holliday_swart_2021]
+    notes: >
+      Burt (2014), as summarised by Holliday & Swart, gives 55-65 deg at the
+      top of the stroke on a road bike. Pose models place the hip slightly
+      high on cyclists, so treat small differences with care.
+    advice:
+      too_low: >
+        Hip is very closed at the top, which can pinch the hip and limit power.
+        Raise the bars (one 5 mm spacer at a time) or shorten the stem.
+      too_high: >
+        Hip is quite open at the top. Fine for comfort; you could lower the
+        bars a little if you want a sportier position.
+
+  torso_angle:
+    label: Torso angle from horizontal
+    description: Angle of the hip-to-shoulder line above horizontal, hands on the hoods.
+    landmarks: [hip, shoulder]
+    measure: mean_over_stroke
+    target: [35, 50]
+    acceptable: [30, 55]
+    confidence: medium
+    sources: [holliday_swart_2021]
+    notes: >
+      Published guidance with hands on the hoods: 30-45 deg racing, 40-50 deg
+      fitness, 50-60 deg casual (Pruitt & Matheny); 30-55 deg depending on
+      speed (Burt). The target here covers sporty-to-fitness riding.
+    advice:
+      too_low: >
+        Very low, racy torso. If your neck, back or hands complain, raise the
+        bars 5-10 mm or use a shorter stem.
+      too_high: >
+        Quite upright. Comfortable, but you can lower the bars 5-10 mm at a time
+        if you want to be more aero and flexibility allows.
+
+  shoulder_angle:
+    label: Shoulder angle
+    description: Angle at the shoulder between the torso (to hip) and the upper arm (to elbow).
+    landmarks: [hip, shoulder, elbow]
+    measure: mean_over_stroke
+    target: [85, 95]
+    acceptable: [80, 100]
+    confidence: medium
+    sources: [bikefit_tri_part3]
+    notes: >
+      BikeFit uses about 90 deg with the same landmarks for road, mountain
+      and triathlon fits.
+    advice:
+      too_low: >
+        Reach is short; your arms are tucked close to your body. Try a stem
+        10 mm longer.
+      too_high: >
+        Reach is long; you are stretching for the bars. Try a stem 10 mm shorter.
+
+  elbow_angle:
+    label: Elbow angle
+    description: Angle at the elbow between upper arm and forearm (to wrist).
+    landmarks: [shoulder, elbow, wrist]
+    measure: mean_over_stroke
+    target: [150, 165]
+    acceptable: [145, 172]
+    confidence: medium
+    sources: [holliday_swart_2021, cyclingnews_fit_guide]
+    notes: >
+      About 20-30 deg of elbow bend on the hoods (Burt) to a "soft bend of
+      about 10 deg" (Cyclingnews), i.e. 150-170 deg included. Locked elbows
+      pass road buzz into your shoulders and neck.
+    advice:
+      too_low: >
+        Elbows are quite bent; the bars may be too close or too low. Check
+        reach and torso angle before changing anything.
+      too_high: >
+        Arms are nearly locked straight. Relax the elbows; if you can't
+        comfortably, the reach is too long. Try a stem 10 mm shorter.
+
+  # ---- reported but not scored ----
+
+  hip_angle_fitter:
+    label: Hip angle (shoulder, hip, bottom bracket)
+    description: Tri-style hip angle, shown for comparison with your triathlon position.
+    landmarks: [shoulder, hip, bottom_bracket]
+    measure: mean_over_stroke
+    scored: false
+
+  upper_arm_from_vertical:
+    label: Upper arm angle from vertical
+    description: Tilt of the shoulder-to-elbow line from vertical.
+    landmarks: [shoulder, elbow]
+    measure: mean_over_stroke
+    scored: false
+
+  ankle_angle:
+    label: Ankle angle
+    description: Angle at the ankle between shin (to knee) and foot (to toe).
+    landmarks: [knee, ankle, foot_index]
+    measure: range_over_stroke
+    scored: false
+    notes: Shown for information only; video pose models track the foot poorly.
+
+sources:
+  bini_2019_review:
+    title: "Cycling Biomechanics Optimization - the (R)Evolution of Bicycle Fitting"
+    where: Current Sports Medicine Reports 18(12):490-496, 2019
+    url: https://pubmed.ncbi.nlm.nih.gov/31834181/
+  holliday_swart_2021:
+    title: Anthropometrics, flexibility and training history as determinants for bicycle configuration
+    where: Sports Medicine and Health Science 3(2):93-100, 2021 (Holliday & Swart)
+    url: https://pmc.ncbi.nlm.nih.gov/articles/PMC9219349
+  slowtwitch_retul_goniometer:
+    title: Retul or go(niometer) it alone?
+    where: Slowtwitch
+    url: https://slowtwitch.com/industry/retul-or-goniometer-it-alone/
+  slowtwitch_forum_retul_knee:
+    title: Retul knee angle (forum thread, fitter replies)
+    where: Slowtwitch forum
+    url: https://forum.slowtwitch.com/t/retul-knee-angle/720566
+  slowtwitch_hip_angle:
+    title: Hip angle
+    where: Slowtwitch (Dan Empfield), 2007
+    url: https://www.slowtwitch.com/industry/hip-angle/
+  bikefit_tri_part3:
+    title: "How to Fit a Triathlon or TT Bike Part 3: Upper Body Positioning"
+    where: BikeFit
+    url: https://bikefit.com/blogs/bikefit-blog/how-to-fit-a-triathlon-or-tt-bike-part-3-upper-body-positioning
+  triathlon220_fit_measures:
+    title: What should be measured in a good triathlon bike fitting
+    where: 220 Triathlon
+    url: https://www.220triathlon.com/gear/bike/what-should-be-measured-in-a-good-triathlon-bike-fitting/
+  roadman_aero_guide:
+    title: Triathlon aero position guide
+    where: Roadman Cycling
+    url: https://roadmancycling.com/blog/triathlon-aero-position-guide
+  cyclingnews_fit_guide:
+    title: "Bike fit: a comprehensive guide to a comfortable ride"
+    where: Cyclingnews, 2022
+    url: https://www.cyclingnews.com/features/bike-fit-guide/

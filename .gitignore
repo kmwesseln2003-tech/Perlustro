@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# Rider videos and analysis output stay on your computer, never in git.
+*.mov
+*.mp4
+*.MOV
+*.MP4
+output/
+models/

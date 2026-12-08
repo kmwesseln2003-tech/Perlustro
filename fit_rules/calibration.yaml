@@ -1,0 +1,22 @@
+# Corrections added to measured angles (degrees) before scoring, per pose model.
+#
+# From a cross-check against 480 hand-labelled frames from 20 home-trainer
+# videos (vellamatthew/bike-fit thesis dataset, see docs/validation.md): every
+# pose model read the knee more open than the labels. We correct about three
+# quarters of the measured knee bias (MediaPipe Heavy +6.7 deg, ViTPose+ Base
+# +9.6 deg). Hip, elbow and shoulder are left uncorrected.
+#
+# Replace these with your own numbers once you have measured your knee angle
+# with a goniometer: offset = your measured angle - Perlustro's reading.
+
+mediapipe:
+  knee: -5.0
+  hip: 0.0
+  elbow: 0.0
+  shoulder: 0.0
+
+vitpose:
+  knee: -7.0
+  hip: 0.0
+  elbow: 0.0
+  shoulder: 0.0

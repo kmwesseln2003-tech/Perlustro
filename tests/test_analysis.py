@@ -1,0 +1,249 @@
+"""Tests using a synthetic rider whose joint angles are known exactly."""
+
+import numpy as np
+import pytest
+
+from perlustro import analysis, rules
+from perlustro.geometry import angle_at, fit_circle, tilt_from_vertical
+from perlustro.pose import LANDMARKS, PoseTrack
+
+THIGH, SHIN, CRANK = 420.0, 420.0, 170.0
+HIP = np.array([500.0, 400.0])
+BB = np.array([420.0, 1080.0])  # rider faces image-left: BB is forward of the hip
+
+
+def _knee(hip, ankle, forward):
+    """Two-link inverse kinematics: knee position given hip and ankle."""
+    d = ankle - hip
+    L = np.linalg.norm(d)
+    a = (THIGH**2 - SHIN**2 + L**2) / (2 * L)
+    h = np.sqrt(max(THIGH**2 - a**2, 0))
+    mid = hip + a * d / L
+    perp = np.array([-d[1], d[0]]) / L
+    k1, k2 = mid + h * perp, mid - h * perp
+    # knee points towards the front of the bike
+    return k1 if (k1[0] - hip[0]) * forward > (k2[0] - hip[0]) * forward else k2
+
+
+def synthetic_track(revs=5, fps=30.0, rpm=90.0, forward=-1):
+    n = int(revs * 60 / rpm * fps)
+    t = np.arange(n) / fps
+    theta = 2 * np.pi * rpm / 60 * t
+    pedal = BB + CRANK * np.column_stack([np.cos(theta), np.sin(theta)])
+    ankle = pedal + np.array([0.0, -60.0])
+    knee = np.array([_knee(HIP, a, forward) for a in ankle])
+    shoulder = np.tile(HIP + np.array([forward * 520.0, -220.0]), (n, 1))
+    elbow = np.tile(shoulder[0] + np.array([forward * 60.0, 300.0]), (n, 1))
+    joints = dict(
+        shoulder=shoulder, elbow=elbow, wrist=elbow + [forward * 250.0, 0],
+        hip=np.tile(HIP, (n, 1)), knee=knee, ankle=ankle,
+        heel=pedal + [-forward * 70.0, 0], foot_index=pedal + [forward * 70.0, 0],
+    )
+    far = {j: v + 5 for j, v in joints.items()}
+    xy = {"left": joints, "right": far}
+    vis = {"left": {j: np.full(n, 0.99) for j in joints}, "right": {j: np.full(n, 0.3) for j in joints}}
+    return PoseTrack(fps, fps, 1080, 1920, np.arange(n), xy, vis), joints
+
+
+def test_angle_at_right_angle():
+    assert angle_at([1, 0], [0, 0], [0, 1]) == pytest.approx(90)
+
+
+def test_fit_circle_recovers_centre():
+    th = np.linspace(0, 2 * np.pi, 50)
+    pts = np.column_stack([3 + 2 * np.cos(th), -1 + 2 * np.sin(th)])
+    c, r = fit_circle(pts)
+    assert c == pytest.approx([3, -1], abs=1e-6)
+    assert r == pytest.approx(2, abs=1e-6)
+
+
+def test_tilt_sign_follows_riding_direction():
+    # elbow ahead of shoulder for a rider facing left
+    assert tilt_from_vertical([100, 0], [90, 100], forward=-1) > 0
+    assert tilt_from_vertical([100, 0], [90, 100], forward=1) < 0
+
+
+def test_synthetic_rider_matches_ground_truth():
+    track, j = synthetic_track()
+    fit_rules = rules.load_rules()
+    a = analysis.analyse(track, rules.measures(fit_rules))
+
+    knee = angle_at(j["hip"], j["knee"], j["ankle"])
+    assert a.side == "left"
+    assert a.forward == -1
+    assert len(a.revolutions) >= 4
+    assert a.cadence_rpm == pytest.approx(90, rel=0.02)
+    assert a.joints["bottom_bracket"][0] == pytest.approx(BB, abs=1.0)
+    assert a.values["knee_extension_bdc"] == pytest.approx(knee.max(), abs=1.5)
+    assert a.values["knee_flexion_tdc"] == pytest.approx(knee.min(), abs=1.5)
+    hip = angle_at(j["shoulder"][0], HIP, BB)
+    assert a.values["hip_angle_fitter"] == pytest.approx(hip, abs=0.5)
+    assert a.values["upper_arm_from_vertical"] > 0
+
+
+def test_scoring_statuses():
+    fit_rules = rules.load_rules()
+    s = {x.metric: x for x in rules.score(fit_rules, {
+        "knee_extension_bdc": 144, "hip_angle_fitter": 90, "shoulder_angle": 98, "torso_angle": 20,
+    })}
+    assert s["knee_extension_bdc"].status == "in_target"
+    assert s["hip_angle_fitter"].status == "too_low" and s["hip_angle_fitter"].advice
+    assert s["shoulder_angle"].status == "acceptable"
+    assert s["torso_angle"].status == "info"
+
+
+def test_every_scored_rule_is_complete():
+    for key, m in rules.load_rules()["metrics"].items():
+        if m.get("scored", True):
+            lo, hi = m["target"]
+            alo, ahi = m["acceptable"]
+            assert alo <= lo < hi <= ahi, key
+            assert m["advice"]["too_low"] and m["advice"]["too_high"], key
+        assert m["measure"] in analysis.AGGREGATORS, key
+
+
+@pytest.mark.parametrize("mode", ["triathlon", "road"])
+def test_both_modes_analyse_and_score(mode):
+    track, _ = synthetic_track()
+    fit_rules = rules.load_rules(mode=mode)
+    a = analysis.analyse(track, rules.measures(fit_rules))
+    scored = [s for s in rules.score(fit_rules, a.values) if s.status != "info"]
+    assert len(scored) >= 5
+    assert set(rules.measures(fit_rules)) <= set(a.series)
+
+
+def test_road_rules_are_complete():
+    for key, m in rules.load_rules(mode="road")["metrics"].items():
+        if m.get("scored", True):
+            lo, hi = m["target"]
+            alo, ahi = m["acceptable"]
+            assert alo <= lo < hi <= ahi, key
+            assert m["advice"]["too_low"] and m["advice"]["too_high"], key
+
+
+def synthetic_front(revs=6, fps=30.0, rpm=90.0, rock_deg=3.0, travel=(20.0, 10.0)):
+    """Rider facing the camera. Rider's left appears on image right."""
+    n = int(revs * 60 / rpm * fps)
+    t = np.arange(n) / fps
+    th = 2 * np.pi * rpm / 60 * t
+    centre = np.array([540.0, 900.0])
+    half = 100.0  # hip width 200 px
+    tilt = np.radians(rock_deg / 2) * np.sin(th)
+    off = np.column_stack([half * np.cos(tilt), half * np.sin(tilt)])
+    lhip, rhip = centre + off, centre - off
+    def leg(hip, sign, phase, amp):
+        knee = hip + np.column_stack([sign * (10 + amp / 2 * (1 + np.sin(th + phase))), 300 + 80 * np.cos(th + phase)])
+        ankle = hip + np.column_stack([np.full(n, sign * 5.0), 650 + 80 * np.cos(th + phase)])
+        return knee, ankle
+    lk, la = leg(lhip, +1, 0.0, travel[0])
+    rk, ra = leg(rhip, -1, np.pi, travel[1])
+    def side(hip, knee, ankle, sign):
+        sh = hip + [sign * 40.0, -450.0]
+        el = sh + [sign * -10.0, 250.0]
+        return dict(shoulder=sh, elbow=el, wrist=el + [0, 50.0], hip=hip, knee=knee, ankle=ankle,
+                    heel=ankle + [0, 20.0], foot_index=ankle + [0, 40.0])
+    xy = {"left": side(lhip, lk, la, +1), "right": side(rhip, rk, ra, -1)}
+    vis = {s: {j: np.full(n, 0.95) for j in xy[s]} for s in xy}
+    return PoseTrack(fps, fps, 1080, 1920, np.arange(n), xy, vis)
+
+
+def test_front_view_measures_rock_and_knee_travel():
+    from perlustro import front
+    fit_rules = rules.load_rules(mode="front")
+    a = front.analyse_front(synthetic_front(), rules.measures(fit_rules))
+    assert len(a.revolutions) >= 4
+    assert a.cadence_rpm == pytest.approx(90, rel=0.05)
+    assert a.values["hip_rock"] == pytest.approx(3.0, abs=0.5)
+    assert a.values["knee_lateral_travel_left"] == pytest.approx(10.0, abs=1.0)   # 20 px / 200 px
+    assert a.values["knee_lateral_travel_right"] == pytest.approx(5.0, abs=1.0)
+    assert a.values["knee_travel_asymmetry"] == pytest.approx(50, abs=8)
+    s = {x.metric: x for x in rules.score(fit_rules, a.values)}
+    assert s["hip_rock"].status == "in_target"
+
+
+def test_nan_is_reported_as_unavailable():
+    s = rules.score(rules.load_rules(), {"knee_extension_bdc": float("nan")})
+    assert s[0].status == "unavailable"
+
+
+def test_quality_flags_wrong_view():
+    from perlustro import quality
+    track, _ = synthetic_track()
+    checks = {c.name: c for c in quality.check(track, "front")}
+    assert not checks["Camera head-on"].ok
+    checks = {c.name: c for c in quality.check(synthetic_front(), "front", revolutions=6)}
+    assert checks["Camera head-on"].ok and checks["Enough pedal strokes"].ok
+
+
+def test_calibration_offset_shifts_knee_only():
+    track, _ = synthetic_track()
+    m = rules.measures(rules.load_rules())
+    raw = analysis.analyse(track, m).values
+    cal = analysis.analyse(track, m, offsets={"knee": -5.0}).values
+    assert cal["knee_extension_bdc"] == pytest.approx(raw["knee_extension_bdc"] - 5, abs=1e-6)
+    assert cal["hip_angle_fitter"] == pytest.approx(raw["hip_angle_fitter"], abs=1e-6)
+    assert rules.load_offsets()["knee"] == -5.0
+    assert rules.load_offsets(model="vitpose")["knee"] == -7.0
+
+
+def test_aero_side_estimate_in_plausible_range():
+    from perlustro import aero
+    e = aero.from_side(15, 78, 75)
+    assert 0.28 < e.frontal_area_m2 < 0.36
+    assert 0.18 < e.cda_low < e.cda_high < 0.32
+    assert aero.from_side(45, 74, 75).frontal_area_m2 > e.frontal_area_m2
+
+
+def test_cfd_export_is_watertight(tmp_path):
+    import trimesh
+    from perlustro import cfd, openfoam
+    track, _ = synthetic_track()
+    a = analysis.analyse(track, rules.measures(rules.load_rules()))
+    paths = cfd.export(a, 1.80, tmp_path / "geo", helmet="tt")
+    for name in ("rider", "frame", "wheel_front", "wheel_rear"):
+        assert trimesh.load(paths[name]).is_watertight, name
+    case = openfoam.write_case(tmp_path / "geo", tmp_path / "case", mass_kg=85)
+    for f in ("system/snappyHexMeshDict", "system/blockMeshDict", "0.orig/U", "Allrun", "results.py",
+              "case_info.json", "constant/triSurface/rider.stl", "constant/triSurface/wheel_rear.stl"):
+        assert (case / f).exists(), f
+    u = (case / "0.orig/U").read_text()
+    assert u.count("rotatingWallVelocity") == 2
+
+
+def test_bike_geometry_moves_wheels():
+    from perlustro import bike
+    g = bike.BikeGeometry(wheelbase_mm=1000, chainstay_mm=410, bb_drop_mm=70)
+    rear, front = g.axles()
+    assert abs(front[0] - rear[0] - 1.0) < 1e-9
+    assert abs(g.bb_height - (g.wheel_radius - 0.07)) < 1e-9
+
+
+def test_cfd_results_summary(tmp_path):
+    import json
+    from perlustro import cfd_results
+    (tmp_path / "case_info.json").write_text(json.dumps({"speed_ms": 11.11, "rho": 1.2, "omega": 33.7,
+                                                         "mass_kg": 85, "total_frontal_area": 0.4,
+                                                         "planes": {}}))
+    for part, cd in (("total", 0.25), ("rider", 0.2), ("frame", 0.03)):
+        d = tmp_path / "postProcessing" / part / "0"
+        d.mkdir(parents=True)
+        rows = "\n".join(f"{i} {cd} 0 0 0.01 0 0 0 0 0 0.002 0 0" for i in range(1, 201))
+        (d / "coefficient.dat").write_text("# Time Cd Cd(f) Cd(r) Cl Cl(f) Cl(r) CmPitch CmRoll CmYaw Cs Cs(f) Cs(r)\n"
+                                           + rows + "\n")
+    out, _ = cfd_results.summarise(str(tmp_path))
+    assert abs(out["cda"] - 0.25) < 1e-9 and abs(out["parts"]["rider"] - 0.2) < 1e-9
+    assert 35 < out["speeds"][2]["kmh"] < 45      # 250 W at CdA 0.25
+    row = out["power_table"][2]                   # 22 mph
+    assert row["total_W"] > row["aero_W"] + row["rolling_W"]
+    text = cfd_results.write_summary(out, tmp_path / "s.md", tmp_path / "s.json")
+    assert "CdA 0.250" in text
+
+
+def test_tape_measurements_change_body_size():
+    from perlustro import cfd
+    track, _ = synthetic_track()
+    a = analysis.analyse(track, rules.measures(rules.load_rules()))
+    avg = cfd.projected_area(cfd.rider_mesh(cfd.pose_from_video(a, 1.8)))
+    big = cfd.projected_area(cfd.rider_mesh(cfd.pose_from_video(
+        a, 1.8, body={"chest_width": 0.42, "thigh_circ": 0.65, "upper_arm_circ": 0.38})))
+    assert big > avg * 1.05
