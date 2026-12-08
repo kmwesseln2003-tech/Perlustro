@@ -111,7 +111,8 @@ castellatedMeshControls
     refinementSurfaces {{ rider {{ level {surf}; patchInfo {{ type wall; }} }} }}
     resolveFeatureAngle 30;
     refinementRegions {{ wakeBox {{ mode inside; levels ((1e15 2)); }} }}
-    locationInMesh ({x1 - 0.5:.3f} 1.5 2.5);
+    // deliberately off the block-mesh cell faces
+    locationInMesh ({x1 - 0.5 + 0.0317:.4f} 1.5173 2.5131);
     allowFreeStandingZoneFaces true;
 }}
 
@@ -177,7 +178,7 @@ stopAt          endTime;
 endTime         600;
 deltaT          1;
 writeControl    timeStep;
-writeInterval   200;
+writeInterval   600;
 purgeWrite      2;
 writeFormat     binary;
 writePrecision  6;
@@ -301,7 +302,8 @@ restore0Dir
 runApplication surfaceFeatureExtract
 runApplication blockMesh
 runApplication decomposePar -copyZero
-runParallel snappyHexMesh -overwrite
+runParallel snappyHexMesh -overwrite || {{ echo "snappyHexMesh failed: see log.snappyHexMesh"; exit 1; }}
+grep -q "FOAM FATAL" log.snappyHexMesh && {{ echo "snappyHexMesh failed: see log.snappyHexMesh"; exit 1; }}
 restore0Dir -processor
 runParallel checkMesh
 runParallel potentialFoam
