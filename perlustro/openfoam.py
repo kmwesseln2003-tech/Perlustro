@@ -500,7 +500,7 @@ then runs `results.py` on the Mac, which writes `results/`:
 - `convergence.png`: CdA per part through the run.
 
 Pictures need matplotlib (`pip install matplotlib`; Perlustro's own .venv has it).
-For 3D streamlines open `rider.foam` in ParaView (also `postProcessing/streamlines`).
+For 3D streamlines open `rider.foam` in ParaView (3D streamlines are in `postProcessing/sets/streamlines`).
 
 ## Coordinates
 
