@@ -22,11 +22,12 @@ BADGE = {
     "too_low": ("Too low", "red"),
     "too_high": ("Too high", "red"),
     "info": ("For info", "gray"),
+    "unavailable": ("Couldn't measure", "gray"),
 }
 
 st.set_page_config(page_title="Perlustro bike fit", page_icon="🚴", layout="wide")
 st.title("Perlustro")
-st.caption("Triathlon and road bike fit from a side-view trainer video")
+st.caption("Triathlon and road bike fit from side- and front-view trainer videos")
 
 
 def video_length(path: Path) -> float:
@@ -59,9 +60,14 @@ with st.sidebar:
         start = st.slider("Start (seconds)", 0.0, max(0.0, length - 3), min(5.0, max(0.0, length - 3)), 0.5)
         duration = st.slider("Seconds to analyse", 3.0, max(3.0, min(60.0, length - start)),
                              min(15.0, max(3.0, length - start)), 1.0)
-        mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
-        mode = "road" if mode_label.startswith("Road") else "triathlon"
-        side = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True)
+        view_label = st.radio("Camera view", ["Side", "Front"], horizontal=True)
+        view = view_label.lower()
+        if view == "side":
+            mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
+            mode = "road" if mode_label.startswith("Road") else "triathlon"
+        else:
+            mode = "triathlon"
+        side = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True) if view == "side" else "Auto"
         go = st.button("Analyse my fit", type="primary", use_container_width=True)
     else:
         go = False
@@ -80,7 +86,7 @@ with tab_now:
         bar = st.progress(0.0, text="Tracking your joints…")
         try:
             st.session_state.result = run(
-                video, mode=mode, start_s=start, duration_s=duration, side=None if side == "Auto" else side,
+                video, mode=mode, view=view, start_s=start, duration_s=duration, side=None if side == "Auto" else side,
                 out_root=OUTPUT, progress=lambda f: bar.progress(min(f, 1.0), text="Tracking your joints…"),
             )
         except Exception as e:  # show any problem in plain words
@@ -90,30 +96,50 @@ with tab_now:
         bar.empty()
 
     r = st.session_state.get("result")
+    show = False
     if r:
         a = r.analysis
+        bad = [c for c in r.checks if not c.ok]
+        with st.expander(("⚠️ Recording check: " + f"{len(bad)} thing(s) to improve") if bad
+                         else "✅ Recording check: all good", expanded=bool(bad)):
+            for c in r.checks:
+                st.markdown(f"{'✅' if c.ok else '⚠️'} **{c.name}.** {c.message}")
+            if bad:
+                st.caption("The numbers below may be off until these are fixed. See the How to film tab.")
+        wrong_view = any(not c.ok and c.name.startswith("Camera") for c in r.checks)
+        if wrong_view:
+            st.error(f"This doesn't look like a {r.view} view, so the fit advice would be wrong. "
+                     f"Check the Camera view setting in the sidebar, or re-film using the How to film tab.")
+            show = st.checkbox("Show the numbers anyway")
+        else:
+            show = True
+
+    if r and show:
+
         st.subheader("Coach's summary")
         if "within" in r.headline:
             st.success(r.headline)
         else:
             st.warning(r.headline)
-        st.caption(f"Judged as a **{r.mode}** position.")
+        st.caption(f"{r.view.title()} view, judged as a **{r.mode}** position." if r.view == "side"
+                   else "Front view: knee tracking, hip and shoulder rocking.")
         c1, c2, c3 = st.columns(3)
         c1.metric("Pedal strokes analysed", len(a.revolutions))
         c2.metric("Cadence", f"{a.cadence_rpm:.0f} rpm" if a.cadence_rpm else "–")
-        c3.metric("Side facing camera", a.side.title())
+        c3.metric("Camera", f"Side ({a.side})" if r.view == "side" else "Front")
         if r.consistency:
             st.info(r.consistency)
 
         st.subheader("Scorecard")
-        scored = [s for s in r.scores if s.status != "info"]
-        cols = st.columns(len(scored))
+        scored = [s for s in r.scores if s.target]
+        cols = st.columns(max(1, len(scored)))
         for col, s in zip(cols, scored):
             text, color = BADGE[s.status]
-            col.metric(s.label, f"{s.value:.0f}°", help=f"Target {s.target[0]:g}–{s.target[1]:g}°, "
-                       f"OK {s.acceptable[0]:g}–{s.acceptable[1]:g}°. Confidence in this range: {s.confidence}.")
-            col.markdown(f":{color}-badge[{text}]  \ntarget {s.target[0]:g}–{s.target[1]:g}°  \n"
-                        f"OK {s.acceptable[0]:g}–{s.acceptable[1]:g}°")
+            u = s.unit
+            col.metric(s.label, f"{s.value:.0f}{u}", help=f"Target {s.target[0]:g}–{s.target[1]:g}{u}, "
+                       f"OK {s.acceptable[0]:g}–{s.acceptable[1]:g}{u}. Confidence in this range: {s.confidence}.")
+            col.markdown(f":{color}-badge[{text}]  \ntarget {s.target[0]:g}–{s.target[1]:g}{u}  \n"
+                        f"OK {s.acceptable[0]:g}–{s.acceptable[1]:g}{u}")
 
         st.subheader("What to change, in order")
         for n, rec in enumerate(r.recommendations, 1):
@@ -128,44 +154,110 @@ with tab_now:
         i2.image(str(r.snapshots["top_of_stroke"]), caption="Top of the stroke", use_container_width=True)
 
         st.subheader("Angles through the pedal stroke")
-        df = pd.DataFrame({
-            "seconds": r.times_s,
-            "Knee": a.series["knee_extension_bdc"],
-            "Hip (fitter)": a.series["hip_angle_fitter"],
-            "Shoulder": a.series["shoulder_angle"],
-            "Elbow": a.series["elbow_angle"],
-        }).set_index("seconds")
+        if r.view == "front":
+            cols_ = {"Left knee from midline (% hip width)": "knee_lateral_travel_left",
+                     "Right knee from midline (% hip width)": "knee_lateral_travel_right",
+                     "Hip tilt (°)": "hip_rock"}
+        else:
+            cols_ = {"Knee": "knee_extension_bdc", "Hip (fitter)": "hip_angle_fitter",
+                     "Shoulder": "shoulder_angle", "Elbow": "elbow_angle"}
+        df = pd.DataFrame({"seconds": r.times_s, **{k: a.series[v] for k, v in cols_.items()}}).set_index("seconds")
         st.line_chart(df, height=280)
 
         with st.expander("Extra measurements (not scored)"):
             for s in r.scores:
-                if s.status == "info":
-                    st.write(f"**{s.label}:** {s.value:.0f}°")
+                if not s.target:
+                    st.write(f"**{s.label}:** " + ("couldn't measure" if s.value != s.value
+                                                   else f"{s.value:.1f}{s.unit}"))
         st.caption(f"Saved to {r.out_dir}")
 
 # ---------------------------------------------------------------- history
+def _label(d):
+    view = d.get("view", "side")
+    kind = "front" if view == "front" else d.get("mode", "triathlon")
+    return f"{d.get('created', '')} · {Path(d['video']).name} · {kind}"
+
+
 with tab_history:
     past = history(OUTPUT)
     if not past:
         st.info("Your past analyses will appear here so you can compare before and after a change.")
     else:
+        st.subheader("Before and after")
+        st.caption("Pick the analysis from before a change and the one after it.")
+        b1, b2 = st.columns(2)
+        after = b2.selectbox("After", past, index=0, format_func=_label)
+        kind = (after.get("view", "side"), after.get("mode"))
+        same = [k for k, d in enumerate(past) if d is not after and (d.get("view", "side"), d.get("mode")) == kind]
+        before = b1.selectbox("Before", past, index=same[0] if same else min(1, len(past) - 1),
+                              format_func=_label)
+        if before is after:
+            st.info("Pick two different analyses to compare.")
+        else:
+            if (before.get("view", "side"), before.get("mode")) != (after.get("view", "side"), after.get("mode")):
+                st.warning("These two use different camera views or positions, so only shared measurements are compared.")
+            bm = {m["metric"]: m for m in before["metrics"]}
+            rows = []
+            for m in after["metrics"]:
+                if m["metric"] not in bm:
+                    continue
+                b, a_ = bm[m["metric"]]["value"], m["value"]
+                rows.append({
+                    "Measurement": m["label"],
+                    "Before": round(b, 1), "After": round(a_, 1), "Change": round(a_ - b, 1),
+                    "Target": f"{m['target'][0]:g}–{m['target'][1]:g}" if m.get("target") else "",
+                    "Before status": BADGE[bm[m["metric"]]["status"]][0],
+                    "After status": BADGE[m["status"]][0],
+                })
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+            better = sum(1 for m in after["metrics"] if m["metric"] in bm and m["status"] == "in_target"
+                         and bm[m["metric"]]["status"] != "in_target")
+            worse = sum(1 for m in after["metrics"] if m["metric"] in bm and bm[m["metric"]]["status"] == "in_target"
+                        and m["status"] != "in_target")
+            st.markdown(f"**{better}** measurement(s) moved onto target, **{worse}** moved off target.")
+            for name, cap in (("bottom_of_stroke", "Bottom of the stroke"), ("top_of_stroke", "Top of the stroke")):
+                p1, p2 = Path(before["folder"]) / f"{name}.jpg", Path(after["folder"]) / f"{name}.jpg"
+                if p1.exists() and p2.exists():
+                    i1, i2 = st.columns(2)
+                    i1.image(str(p1), caption=f"Before: {cap.lower()}", use_container_width=True)
+                    i2.image(str(p2), caption=f"After: {cap.lower()}", use_container_width=True)
+
+        st.subheader("All analyses")
         rows = []
         for d in past:
-            row = {"When": d.get("created", ""), "Mode": d.get("mode", "triathlon").title(),
-                   "Video": Path(d["video"]).name}
+            row = {"When": d.get("created", ""), "View": d.get("view", "side").title(),
+                   "Mode": d.get("mode", "triathlon").title(), "Video": Path(d["video"]).name}
             for m in d["metrics"]:
-                if m["status"] != "info":
+                if m.get("target") and m["value"] == m["value"]:
                     row[m["label"]] = round(m["value"])
             rows.append(row)
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-        st.caption("Change one thing at a time, re-film, and compare rows.")
+        st.caption("Change one thing at a time, re-film, and compare.")
 
 # ---------------------------------------------------------------- tips
 with tab_tips:
+    st.subheader("Recording guide")
     st.markdown("""
-- Put your phone on a tripod at **hip height**, exactly **side-on** to the bike, 2–3 m away.
-- Get the **whole bike and rider** in frame. Landscape or portrait both work.
-- Use good, even light and wear **fitted clothing**.
-- Warm up, then ride **in the aero position at race effort** for at least 30 seconds.
-- Keep the bike level on the trainer.
+Perlustro checks every video for these and tells you what to fix.
+
+**Both views**
+- Phone on a **tripod** (not hand-held), lens at **hip height**, 2–3 m away.
+- **Whole rider and bike** in frame, with a little space around you.
+- **Even light** from in front of you or overhead; don't film toward a window.
+- **Fitted clothing**; shorts and a tight top or bare legs work best.
+- Warm up, then ride **steady at race effort** for 30 seconds or more.
+- Bike level on the trainer.
+""")
+    c1, c2 = st.columns(2)
+    c1.markdown("""
+**Side view** (for angles)
+- Camera exactly **side-on**, square to the bike, level with the bottom bracket or hip.
+- Film the side facing the camera; do both sides if you can.
+- Choose *Side* and your position (*Triathlon* or *Road*) in the sidebar.
+""")
+    c2.markdown("""
+**Front view** (for knee tracking and rocking)
+- Camera straight **in front of the bike**, lined up with the top tube, at knee-to-hip height.
+- Both knees, feet and hips must be clearly visible; move the bars' bottle or computer if they block.
+- Choose *Front* in the sidebar.
 """)

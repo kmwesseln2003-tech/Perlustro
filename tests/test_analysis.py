@@ -119,3 +119,57 @@ def test_road_rules_are_complete():
             alo, ahi = m["acceptable"]
             assert alo <= lo < hi <= ahi, key
             assert m["advice"]["too_low"] and m["advice"]["too_high"], key
+
+
+def synthetic_front(revs=6, fps=30.0, rpm=90.0, rock_deg=3.0, travel=(20.0, 10.0)):
+    """Rider facing the camera. Rider's left appears on image right."""
+    n = int(revs * 60 / rpm * fps)
+    t = np.arange(n) / fps
+    th = 2 * np.pi * rpm / 60 * t
+    centre = np.array([540.0, 900.0])
+    half = 100.0  # hip width 200 px
+    tilt = np.radians(rock_deg / 2) * np.sin(th)
+    off = np.column_stack([half * np.cos(tilt), half * np.sin(tilt)])
+    lhip, rhip = centre + off, centre - off
+    def leg(hip, sign, phase, amp):
+        knee = hip + np.column_stack([sign * (10 + amp / 2 * (1 + np.sin(th + phase))), 300 + 80 * np.cos(th + phase)])
+        ankle = hip + np.column_stack([np.full(n, sign * 5.0), 650 + 80 * np.cos(th + phase)])
+        return knee, ankle
+    lk, la = leg(lhip, +1, 0.0, travel[0])
+    rk, ra = leg(rhip, -1, np.pi, travel[1])
+    def side(hip, knee, ankle, sign):
+        sh = hip + [sign * 40.0, -450.0]
+        el = sh + [sign * -10.0, 250.0]
+        return dict(shoulder=sh, elbow=el, wrist=el + [0, 50.0], hip=hip, knee=knee, ankle=ankle,
+                    heel=ankle + [0, 20.0], foot_index=ankle + [0, 40.0])
+    xy = {"left": side(lhip, lk, la, +1), "right": side(rhip, rk, ra, -1)}
+    vis = {s: {j: np.full(n, 0.95) for j in xy[s]} for s in xy}
+    return PoseTrack(fps, fps, 1080, 1920, np.arange(n), xy, vis)
+
+
+def test_front_view_measures_rock_and_knee_travel():
+    from perlustro import front
+    fit_rules = rules.load_rules(mode="front")
+    a = front.analyse_front(synthetic_front(), rules.measures(fit_rules))
+    assert len(a.revolutions) >= 4
+    assert a.cadence_rpm == pytest.approx(90, rel=0.05)
+    assert a.values["hip_rock"] == pytest.approx(3.0, abs=0.5)
+    assert a.values["knee_lateral_travel_left"] == pytest.approx(10.0, abs=1.0)   # 20 px / 200 px
+    assert a.values["knee_lateral_travel_right"] == pytest.approx(5.0, abs=1.0)
+    assert a.values["knee_travel_asymmetry"] == pytest.approx(50, abs=8)
+    s = {x.metric: x for x in rules.score(fit_rules, a.values)}
+    assert s["hip_rock"].status == "in_target"
+
+
+def test_nan_is_reported_as_unavailable():
+    s = rules.score(rules.load_rules(), {"knee_extension_bdc": float("nan")})
+    assert s[0].status == "unavailable"
+
+
+def test_quality_flags_wrong_view():
+    from perlustro import quality
+    track, _ = synthetic_track()
+    checks = {c.name: c for c in quality.check(track, "front")}
+    assert not checks["Camera head-on"].ok
+    checks = {c.name: c for c in quality.check(synthetic_front(), "front", revolutions=6)}
+    assert checks["Camera head-on"].ok and checks["Enough pedal strokes"].ok

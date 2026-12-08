@@ -17,6 +17,10 @@ PRIORITY = [
      "Saddle height sets the leg and moves your hip, so fix it first."),
     ("Hip angle and front-end height", ["hip_angle_fitter", "closed_hip_tdc", "torso_angle"],
      "Once the saddle is right, bar height sets your hip and back, the main comfort-versus-speed trade-off."),
+    ("Hip stability", ["hip_rock"],
+     "Rocking hips usually point back to saddle height, so check it alongside the side view."),
+    ("Knee tracking", ["knee_travel_asymmetry"],
+     "Knee tracking is mostly about cleats and feet, adjusted after the saddle."),
     ("Reach", ["shoulder_angle", "upper_arm_from_vertical", "elbow_angle"],
      "Reach (arm pads or stem) is adjusted last, around a settled saddle and hip."),
 ]

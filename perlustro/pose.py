@@ -40,6 +40,9 @@ class PoseTrack:
     frame_indices: np.ndarray            # (N,) index into the source video
     xy: dict[str, dict[str, np.ndarray]]   # side -> joint -> (N, 2) pixels, NaN if missing
     visibility: dict[str, dict[str, np.ndarray]]  # side -> joint -> (N,)
+    detected: np.ndarray | None = None      # (N,) bool: a person was found in the frame
+    brightness: np.ndarray | None = None    # (N,) mean grey level 0-255
+    sharpness: np.ndarray | None = None     # (N,) variance of Laplacian on a 360 px wide copy
 
 
 def ensure_model(path: Path | None = None) -> Path:
@@ -93,6 +96,8 @@ def track_video(
     )
     rows: list[np.ndarray] = []
     idxs: list[int] = []
+    bright: list[float] = []
+    sharp: list[float] = []
     width = height = 0
     with PoseLandmarker.create_from_options(options) as landmarker:
         i = first
@@ -106,6 +111,9 @@ def track_video(
                 result = landmarker.detect_for_video(
                     Image(image_format=ImageFormat.SRGB, data=rgb), int(i * 1000 / src_fps)
                 )
+                small = cv2.cvtColor(cv2.resize(frame, (360, int(360 * height / width))), cv2.COLOR_BGR2GRAY)
+                bright.append(float(small.mean()))
+                sharp.append(float(cv2.Laplacian(small, cv2.CV_64F).var()))
                 arr = np.full((33, 3), np.nan)
                 if result.pose_landmarks:
                     for k, lm in enumerate(result.pose_landmarks[0]):
@@ -132,4 +140,7 @@ def track_video(
         frame_indices=np.array(idxs),
         xy=xy,
         visibility=vis,
+        detected=~np.isnan(data[:, 0, 0]),
+        brightness=np.array(bright),
+        sharpness=np.array(sharp),
     )

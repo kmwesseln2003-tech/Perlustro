@@ -9,7 +9,7 @@ from pathlib import Path
 
 import cv2
 
-from . import analysis, coach, overlay, pose, rules
+from . import analysis, coach, front, overlay, pose, quality, rules
 
 SNAPSHOTS = {
     "bottom_of_stroke": ("bdc_frame", {"knee": "knee_extension_bdc", "hip": "hip_angle_fitter",
@@ -23,6 +23,8 @@ SHORT = {"knee_extension_bdc": "knee", "knee_flexion_tdc": "knee", "hip_angle_fi
 @dataclass
 class RunResult:
     mode: str
+    view: str
+    checks: list
     out_dir: Path
     analysis: analysis.StrokeAnalysis
     scores: list[rules.Score]
@@ -33,13 +35,17 @@ class RunResult:
     snapshots: dict[str, Path]
 
 
-def run(video, *, mode="triathlon", start_s=0.0, duration_s=20.0, side=None, rules_path=None,
+def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, side=None, rules_path=None,
         model_path=None, out_root="output", progress=None) -> RunResult:
     video = Path(video)
-    fit_rules = rules.load_rules(rules_path, mode)
+    fit_rules = rules.load_rules(rules_path, "front" if view == "front" else mode)
     track = pose.track_video(video, model_path=model_path, start_s=start_s,
                              duration_s=duration_s, progress=progress)
-    a = analysis.analyse(track, rules.measures(fit_rules), side=side)
+    if view == "front":
+        a = front.analyse_front(track, rules.measures(fit_rules))
+    else:
+        a = analysis.analyse(track, rules.measures(fit_rules), side=side)
+    checks = quality.check(track, view, a.side if view == "side" else None, len(a.revolutions))
     scores = rules.score(fit_rules, a.values)
     recs = coach.recommend(scores)
 
@@ -48,19 +54,24 @@ def run(video, *, mode="triathlon", start_s=0.0, duration_s=20.0, side=None, rul
     snaps = {}
     for name, (attr, labels) in SNAPSHOTS.items():
         i = getattr(a, attr)
-        text = {joint: f"{SHORT[m]} {a.series[m][i]:.0f}" for joint, m in labels.items()}
         frame = overlay.read_frame(video, int(track.frame_indices[i]))
         snaps[name] = out / f"{name}.jpg"
-        cv2.imwrite(str(snaps[name]), overlay.draw(frame, a, i, text))
+        if view == "front":
+            img = overlay.draw_front(frame, a, i)
+        else:
+            text = {joint: f"{SHORT[m]} {a.series[m][i]:.0f}" for joint, m in labels.items()}
+            img = overlay.draw(frame, a, i, text)
+        cv2.imwrite(str(snaps[name]), img)
 
     result = RunResult(
-        mode=mode, out_dir=out, analysis=a, scores=scores, recommendations=recs,
+        mode=mode, view=view, checks=checks, out_dir=out, analysis=a, scores=scores, recommendations=recs,
         headline=coach.headline(recs), consistency=coach.consistency_note(a.spread),
         times_s=(track.frame_indices / track.source_fps).tolist(),
         snapshots=snaps,
     )
     report = {
-        "video": str(video), "mode": mode, "start_s": start_s, "duration_s": duration_s,
+        "video": str(video), "mode": mode, "view": view,
+        "checks": [asdict(c) for c in checks], "start_s": start_s, "duration_s": duration_s,
         "created": time.strftime("%Y-%m-%d %H:%M"),
         "side": a.side, "revolutions": len(a.revolutions), "cadence_rpm": a.cadence_rpm,
         "headline": result.headline,

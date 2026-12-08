@@ -44,3 +44,23 @@ def draw(frame: np.ndarray, a: StrokeAnalysis, i: int, labels: dict[str, str]) -
             cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.7 * s, (0, 0, 0), 5 * s, cv2.LINE_AA)
             cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.7 * s, (255, 255, 255), 2 * s, cv2.LINE_AA)
     return img
+
+
+def draw_front(frame: np.ndarray, a: StrokeAnalysis, i: int) -> np.ndarray:
+    """Front view: both legs and arms, plus the hip and shoulder lines."""
+    img = frame.copy()
+    s = max(1, img.shape[1] // 540)
+    for prefix, color in (("l_", (0, 220, 255)), ("r_", (255, 160, 0))):
+        P = {k[2:]: tuple(int(round(c)) for c in v[i]) for k, v in a.joints.items()
+             if k.startswith(prefix) and not np.isnan(v[i]).any()}
+        for p, q in BONES:
+            if p in P and q in P:
+                cv2.line(img, P[p], P[q], color, 3 * s, cv2.LINE_AA)
+        for p in P.values():
+            cv2.circle(img, p, 5 * s, (0, 80, 255), -1, cv2.LINE_AA)
+    for j in ("hip", "shoulder", "elbow"):
+        a_, b_ = a.joints.get(f"l_{j}"), a.joints.get(f"r_{j}")
+        if a_ is not None and b_ is not None and not (np.isnan(a_[i]).any() or np.isnan(b_[i]).any()):
+            cv2.line(img, tuple(int(c) for c in a_[i]), tuple(int(c) for c in b_[i]),
+                     (255, 255, 255), 1 * s, cv2.LINE_AA)
+    return img

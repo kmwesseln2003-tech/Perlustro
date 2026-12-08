@@ -1,0 +1,105 @@
+# Perlustro fit rules: FRONT view (camera straight in front of the bike).
+#
+# There is little published research with normal ranges for front-view
+# cycling video, so most numbers here are fitter rules of thumb (confidence
+# low) and many are shown for information only. Left-right differences are
+# usually more telling than absolute values. Calibrate against your own
+# measurements.
+#
+# Distances are % of hip width (distance between the two hip joints the
+# pose model finds), so they don't depend on how far away the camera is.
+
+version: 1
+position: front_view
+
+metrics:
+
+  hip_rock:
+    label: Hip rocking
+    unit: "°"
+    description: How much the line across your hips tilts side to side in one pedal stroke.
+    measure: range_over_stroke
+    target: [0, 4]
+    acceptable: [0, 7]
+    confidence: low
+    sources: [fitter_rule_of_thumb]
+    notes: >
+      Rocking hips are a classic sign of a saddle that is too high (reaching for
+      the pedals) or a leg-length difference. Some movement is normal at high
+      power.
+    advice:
+      too_low: Hips are very stable. Nothing to change.
+      too_high: >
+        Hips rock side to side. Most often the saddle is too high; lower it
+        2-3 mm and re-film. If one side drops more, a leg-length difference or
+        cleat shim may be the cause, which is worth a professional look.
+
+  knee_travel_asymmetry:
+    label: Left-right knee tracking difference
+    unit: "%"
+    description: How different the side-to-side knee movement is between your left and right leg.
+    measure: mean_over_stroke
+    target: [0, 30]
+    acceptable: [0, 50]
+    confidence: low
+    sources: [retul_sample_report, fitter_rule_of_thumb]
+    notes: >
+      Motion-capture fit reports show knee lateral travel of roughly 15-35 mm
+      per stroke, and left and right often differ. A large difference is a
+      prompt to check cleats, foot support and leg length.
+    advice:
+      too_low: Both knees track alike. Nothing to change.
+      too_high: >
+        One knee moves sideways much more than the other. Check cleat
+        position and rotation on that shoe, and consider insoles or wedges
+        for foot support. If it persists, see a fitter or physio.
+
+  # ---- reported but not scored ----
+
+  knee_lateral_travel_left:
+    label: Left knee side-to-side travel
+    unit: "%"
+    measure: range_over_stroke
+    scored: false
+  knee_lateral_travel_right:
+    label: Right knee side-to-side travel
+    unit: "%"
+    measure: range_over_stroke
+    scored: false
+  knee_inside_foot_left:
+    label: Left knee inside of ankle (+ = inward)
+    unit: "%"
+    measure: mean_over_stroke
+    scored: false
+  knee_inside_foot_right:
+    label: Right knee inside of ankle (+ = inward)
+    unit: "%"
+    measure: mean_over_stroke
+    scored: false
+  shoulder_rock:
+    label: Shoulder rocking
+    unit: "°"
+    measure: range_over_stroke
+    scored: false
+  elbow_width_ratio:
+    label: Elbow width ÷ hip width
+    unit: "×"
+    measure: mean_over_stroke
+    scored: false
+    notes: >
+      In the aero position, aim for upper arms that shield, but are not wider
+      than, your thighs and hips (Fitwerx). Judge it on the snapshot.
+
+sources:
+  fitter_rule_of_thumb:
+    title: Common bike-fitter guidance (not from a single published study)
+    where: n/a
+    url: ""
+  retul_sample_report:
+    title: Sample Retul fit report (Bike Fit Studio)
+    where: Bike Fit Studio, 2014
+    url: https://bikefitstudio.ie/wp-content/uploads/2014/05/sample-fit-report.pdf
+  fitwerx_pad_width:
+    title: Aerobar arm pad width
+    where: Fitwerx
+    url: https://fitwerx.com/aerobar-arm-pad-width/

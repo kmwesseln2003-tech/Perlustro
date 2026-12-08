@@ -11,6 +11,7 @@ RULES_DIR = Path(__file__).resolve().parent.parent / "fit_rules"
 MODES = {
     "triathlon": RULES_DIR / "tri_tt_ranges.yaml",
     "road": RULES_DIR / "road_ranges.yaml",
+    "front": RULES_DIR / "front_ranges.yaml",
 }
 DEFAULT_RULES = MODES["triathlon"]
 
@@ -20,11 +21,12 @@ class Score:
     metric: str
     label: str
     value: float
-    status: str          # "in_target", "acceptable", "too_low", "too_high", "info"
+    status: str          # "in_target", "acceptable", "too_low", "too_high", "info", "unavailable"
     target: tuple[float, float] | None
     acceptable: tuple[float, float] | None
     confidence: str | None
     advice: str | None
+    unit: str = "°"
 
 
 def load_rules(path: str | Path | None = None, mode: str | None = None) -> dict:
@@ -43,8 +45,11 @@ def score(rules: dict, values: dict[str, float]) -> list[Score]:
         if key not in values:
             continue
         v = values[key]
+        if v is None or v != v:  # NaN: the joints needed weren't tracked well enough
+            out.append(Score(key, m["label"], float("nan"), "unavailable", None, None, None, None, m.get("unit", "°")))
+            continue
         if not m.get("scored", True):
-            out.append(Score(key, m["label"], v, "info", None, None, None, None))
+            out.append(Score(key, m["label"], v, "info", None, None, None, None, m.get("unit", "°")))
             continue
         lo, hi = m["target"]
         alo, ahi = m["acceptable"]
@@ -57,5 +62,6 @@ def score(rules: dict, values: dict[str, float]) -> list[Score]:
         else:
             status = "too_low" if v < alo else "too_high"
             advice = m["advice"][status]
-        out.append(Score(key, m["label"], v, status, (lo, hi), (alo, ahi), m.get("confidence"), advice))
+        out.append(Score(key, m["label"], v, status, (lo, hi), (alo, ahi), m.get("confidence"), advice,
+                         m.get("unit", "°")))
     return out

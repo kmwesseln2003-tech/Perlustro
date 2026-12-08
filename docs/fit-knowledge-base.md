@@ -57,6 +57,33 @@ Numbers live in [`fit_rules/road_ranges.yaml`](../fit_rules/road_ranges.yaml).
 - **Shoulder:** BikeFit uses about 90° for road as well as triathlon.
 - **Elbow:** 20-30° of bend on the hoods (Burt) to a "soft bend of about 10°" (Cyclingnews).
 
+## Front view
+
+Numbers live in [`fit_rules/front_ranges.yaml`](../fit_rules/front_ranges.yaml).
+Published normal ranges for front-view cycling video are scarce, so these are
+fitter rules of thumb (low confidence) and most values are shown for
+information. Left-right differences usually tell you more than absolute
+values. Distances are a percentage of hip width, so camera distance doesn't
+matter.
+
+| Measurement | Target | OK range | How sure | Main fix |
+|---|---|---|---|---|
+| Hip rocking (tilt of the hip line per stroke) | 0-4° | 0-7° | Low | Saddle height, leg length |
+| Left-right knee tracking difference | 0-30% | 0-50% | Low | Cleats, foot support |
+
+Also shown: each knee's side-to-side travel, knee inside or outside the ankle,
+shoulder rocking, and elbow width compared with hip width. For arm pads,
+Fitwerx suggests upper arms that shield, but are not wider than, your thighs
+and hips. A sample motion-capture fit report shows knee side-to-side travel of
+about 15-35 mm per stroke, with left and right differing.
+
+## Recording check
+
+Every analysis is checked for: rider found in every frame, joints clearly
+visible, whole rider in frame, lighting, sharpness, camera square to the bike
+(side-on or head-on, matching the chosen view), and at least 5 pedal strokes.
+If the camera view looks wrong, the app holds back its advice.
+
 ## Known limits
 
 - One side-on camera only sees the side facing it. Knee tracking (knees
@@ -79,4 +106,6 @@ Numbers live in [`fit_rules/road_ranges.yaml`](../fit_rules/road_ranges.yaml).
 - [BikeFit: How to fit a triathlon or TT bike, part 3](https://bikefit.com/blogs/bikefit-blog/how-to-fit-a-triathlon-or-tt-bike-part-3-upper-body-positioning)
 - [220 Triathlon: What should be measured in a good triathlon bike fitting](https://www.220triathlon.com/gear/bike/what-should-be-measured-in-a-good-triathlon-bike-fitting/)
 - [Cyclingnews: Bike fit, a comprehensive guide](https://www.cyclingnews.com/features/bike-fit-guide/)
+- [Fitwerx: Aerobar arm pad width](https://fitwerx.com/aerobar-arm-pad-width/)
+- [Bike Fit Studio: sample Retul fit report](https://bikefitstudio.ie/wp-content/uploads/2014/05/sample-fit-report.pdf)
 - [Roadman Cycling: Triathlon aero position guide](https://roadmancycling.com/blog/triathlon-aero-position-guide)

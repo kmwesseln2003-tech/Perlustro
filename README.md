@@ -14,6 +14,11 @@ path of your foot, splits the video into pedal strokes, and measures:
 - shoulder angle and upper-arm tilt
 - torso, closed-hip and ankle angles (for information)
 
+A **front view** mode checks knee tracking, hip and shoulder rocking, and
+elbow width. Every video gets a **recording check** (camera angle, framing,
+light, sharpness), and the **History** tab compares any two analyses
+before and after a change.
+
 Each is scored against the ranges in
 [`fit_rules/tri_tt_ranges.yaml`](fit_rules/tri_tt_ranges.yaml), explained in
 [`docs/fit-knowledge-base.md`](docs/fit-knowledge-base.md).
@@ -37,7 +42,7 @@ If macOS says the file can't be opened, right-click it and choose Open.
 ## Command line
 
 ```
-python3 -m perlustro path/to/video.mov --start 5 --duration 15 [--mode road]
+python3 -m perlustro path/to/video.mov --start 5 --duration 15 [--mode road] [--view front]
 ```
 
 The pose model downloads once to `~/.perlustro/models`.
