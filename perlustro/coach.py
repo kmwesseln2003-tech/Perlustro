@@ -37,6 +37,10 @@ class Recommendation:
 WRONG_VIEW = ("The camera doesn't look square to the bike, so the angles are distorted and no advice is given. "
               "Re-film exactly side-on (or head-on for the front view); see How to film.")
 
+DIAGONAL_INFO = ("Diagonal view: the angles are shown for information only. The legs correct well, but the hip "
+                 "and torso still read several degrees off from this camera angle, so no fit advice is given. "
+                 "Use a side video for fit advice; this clip's widths feed the CFD model.")
+
 STRAIGHT_ARMS_ROAD = (
     "Your elbows are already nearly straight, so reach isn't short: the closed shoulder angle comes from "
     "sitting fairly upright with your hands low and close. Don't lengthen the stem. Ride the hoods with a "

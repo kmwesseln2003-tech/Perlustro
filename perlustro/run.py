@@ -83,6 +83,10 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
                 values[k] = float("nan")
                 hidden.append(k)
     scores = rules.score(fit_rules, values)
+    if view == "diagonal":
+        # Trunk angles still carry perspective error from this view: report, don't judge.
+        from dataclasses import replace as _r
+        scores = [_r(s, status="info") if s.status != "unavailable" else s for s in scores]
     recs = coach.recommend(scores, mode=mode)
     wrong_view = any(not c.ok and c.name.startswith("Camera") for c in checks)
 
@@ -109,7 +113,8 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
 
     result = RunResult(
         mode=mode, view=view, checks=checks, out_dir=out, analysis=a, scores=scores, recommendations=recs,
-        headline=(coach.WRONG_VIEW if wrong_view else coach.headline(recs)),
+        headline=(coach.WRONG_VIEW if wrong_view else
+                  coach.DIAGONAL_INFO if view == "diagonal" else coach.headline(recs)),
         consistency=coach.consistency_note(a.spread),
         times_s=(track.frame_indices / track.source_fps).tolist(),
         snapshots=snaps,
@@ -125,7 +130,7 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         "created": time.strftime("%Y-%m-%d %H:%M"),
         "side": a.side, "revolutions": len(a.revolutions), "cadence_rpm": a.cadence_rpm,
         "headline": result.headline,
-        "recommendations": ([] if wrong_view else
+        "recommendations": ([] if wrong_view or view == "diagonal" else
                             [{"area": r.area, "why": r.why, "action": r.action} for r in recs]),
         "view_ok": not wrong_view, "camera_angle_deg": diag.angle_deg if diag else None, "widths_m": widths, "hidden_in_view": hidden,
         "metrics": [{**asdict(s), "spread": a.spread.get(s.metric)} for s in scores],

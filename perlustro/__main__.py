@@ -32,6 +32,9 @@ def main(argv=None) -> int:
     p.add_argument("--out", default="output", help="folder for reports and snapshots")
     args = p.parse_args(argv)
 
+    if args.view == "diagonal" and not args.accurate:
+        print("Tip: diagonal views need --accurate (ViTPose+); the standard model misplaces the feet and shoulders "
+              "from this angle.")
     print(f"Tracking joints in {args.video} ...")
     r = run(args.video, mode=args.mode, view=args.view, accurate=args.accurate, start_s=args.start, duration_s=args.duration or None, side=args.side,
             rules_path=args.rules, model_path=args.model, out_root=args.out)

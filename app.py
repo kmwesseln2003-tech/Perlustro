@@ -113,7 +113,7 @@ with st.sidebar:
         side = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True) if view == "side" else "Auto"
         from perlustro import pose_vitpose
         acc_ok = pose_vitpose.available()
-        accurate = st.toggle("High accuracy (ViTPose+)", value=False, disabled=not acc_ok,
+        accurate = st.toggle("High accuracy (ViTPose+)", value=acc_ok and view == "diagonal", disabled=not acc_ok,
                              help="About 3x more precise joints, but several times slower. "
                                   + ("First use downloads about 400 MB." if acc_ok else
                                      "Not installed: run  pip install -r requirements-accurate.txt  in .venv."))
@@ -197,7 +197,9 @@ with tab_now:
             st.caption("Hip and shoulder rock aren't scored in the aero front view: your forearms, bars and head "
                        "hide those points from a head-on camera. Knee tracking is still reliable.")
         st.subheader("What to change, in order")
-        for n, rec in enumerate(r.recommendations, 1):
+        if r.view == "diagonal":
+            st.info("No fit advice from a diagonal view yet. Analyse a side video for that.")
+        for n, rec in enumerate(r.recommendations if r.view != "diagonal" else [], 1):
             with st.container(border=True):
                 st.markdown(f"**{n}. {rec.area}**")
                 st.caption(rec.why)
