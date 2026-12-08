@@ -199,13 +199,42 @@ def test_cfd_export_is_watertight(tmp_path):
     from perlustro import cfd, openfoam
     track, _ = synthetic_track()
     a = analysis.analyse(track, rules.measures(rules.load_rules()))
-    paths = cfd.export(a, 1.80, tmp_path / "geo")
-    for p in paths.values():
-        assert trimesh.load(p).is_watertight
-    case = openfoam.write_case(paths["rider_bike"], tmp_path / "case", 0.35)
-    for f in ("system/snappyHexMeshDict", "system/blockMeshDict", "0.orig/U", "Allrun",
-              "constant/triSurface/rider.stl"):
+    paths = cfd.export(a, 1.80, tmp_path / "geo", helmet="tt")
+    for name in ("rider", "frame", "wheel_front", "wheel_rear"):
+        assert trimesh.load(paths[name]).is_watertight, name
+    case = openfoam.write_case(tmp_path / "geo", tmp_path / "case", mass_kg=85)
+    for f in ("system/snappyHexMeshDict", "system/blockMeshDict", "0.orig/U", "Allrun", "results.py",
+              "case_info.json", "constant/triSurface/rider.stl", "constant/triSurface/wheel_rear.stl"):
         assert (case / f).exists(), f
+    u = (case / "0.orig/U").read_text()
+    assert u.count("rotatingWallVelocity") == 2
+
+
+def test_bike_geometry_moves_wheels():
+    from perlustro import bike
+    g = bike.BikeGeometry(wheelbase_mm=1000, chainstay_mm=410, bb_drop_mm=70)
+    rear, front = g.axles()
+    assert abs(front[0] - rear[0] - 1.0) < 1e-9
+    assert abs(g.bb_height - (g.wheel_radius - 0.07)) < 1e-9
+
+
+def test_cfd_results_summary(tmp_path):
+    import json
+    from perlustro import cfd_results
+    (tmp_path / "case_info.json").write_text(json.dumps({"speed_ms": 11.11, "rho": 1.2, "omega": 33.7,
+                                                         "mass_kg": 85, "total_frontal_area": 0.4,
+                                                         "planes": {}}))
+    for part, cd in (("total", 0.25), ("rider", 0.2), ("frame", 0.03)):
+        d = tmp_path / "postProcessing" / part / "0"
+        d.mkdir(parents=True)
+        rows = "\n".join(f"{i} {cd} 0 0 0.01 0 0 0 0 0 0.002 0 0" for i in range(1, 201))
+        (d / "coefficient.dat").write_text("# Time Cd Cd(f) Cd(r) Cl Cl(f) Cl(r) CmPitch CmRoll CmYaw Cs Cs(f) Cs(r)\n"
+                                           + rows + "\n")
+    out, _ = cfd_results.summarise(str(tmp_path))
+    assert abs(out["cda"] - 0.25) < 1e-9 and abs(out["parts"]["rider"] - 0.2) < 1e-9
+    assert 35 < out["speeds"][1]["kmh"] < 45      # 250 W at CdA 0.25
+    text = cfd_results.write_summary(out, tmp_path / "s.md", tmp_path / "s.json")
+    assert "CdA 0.250" in text
 
 
 def test_tape_measurements_change_body_size():

@@ -1,8 +1,11 @@
 """Write a ready-to-run OpenFOAM case (snappyHexMesh + simpleFoam, k-omega SST)
-for the rider geometry, targeting the ESI OpenFOAM Docker image (v2406+).
+for the rider + bike geometry, targeting the ESI OpenFOAM Docker image (v2406+).
 
-The forceCoeffs function uses Aref = 1 m², so the reported "Cd" equals the
-drag area CdA in m² directly.
+Rider, frame and each wheel are separate patches, so drag is split by part.
+The ground moves at road speed and the wheels spin at the matching rate
+(rotatingWallVelocity), like a rolling-road wind tunnel. forceCoeffs use
+Aref = 1 m², so every reported "Cd" is a drag area CdA in m² directly.
+After the run, results.py turns the output into numbers and flow pictures.
 """
 
 from __future__ import annotations
@@ -27,7 +30,8 @@ FoamFile
 
 SPEED = 11.11          # m/s (40 km/h)
 NU = 1.5e-5
-LIFT = 0.02            # raise the geometry 2 cm so tyres don't touch the ground
+SINK = 0.006           # sink the tyres 6 mm into the road: a contact patch the mesher can handle
+PARTS = ("rider", "frame", "wheel_front", "wheel_rear")
 
 
 def _w(path: Path, cls: str, obj: str, body: str) -> None:
@@ -35,19 +39,34 @@ def _w(path: Path, cls: str, obj: str, body: str) -> None:
     path.write_text(HEADER.format(cls=cls, obj=obj) + body)
 
 
-def write_case(stl_path: Path, out_dir: Path, frontal_area: float, cores: int = 4, fine: bool = False) -> Path:
+def write_case(geometry_dir: Path, out_dir: Path, cores: int = 4, fine: bool = False,
+               iterations: int = 600, mass_kg: float | None = None) -> Path:
+    """geometry_dir: the folder cfd.export wrote (rider/frame/wheel STLs + parts.json).
+    mass_kg: rider + bike, for the speed-at-power numbers (optional)."""
+    import json
+    import sys
     import trimesh
+    from .cfd import _write_stl
+    geometry_dir = Path(geometry_dir)
+    meta = json.loads((geometry_dir / "parts.json").read_text())
     out = Path(out_dir)
     if out.exists():
         shutil.rmtree(out)
-    m = trimesh.load(stl_path)
-    m.apply_translation([0, 0, LIFT - m.bounds[0][2]])
-    tri = out / "constant" / "triSurface" / "rider.stl"
-    tri.parent.mkdir(parents=True, exist_ok=True)
-    from .cfd import _write_stl
-    _write_stl(m, tri, "rider")
-    (lo, hi) = m.bounds
+    meshes = {}
+    for name in PARTS:
+        m = trimesh.load(geometry_dir / f"{name}.stl")
+        m.apply_translation([0, 0, -SINK])
+        meshes[name] = m
+        tri = out / "constant" / "triSurface" / f"{name}.stl"
+        tri.parent.mkdir(parents=True, exist_ok=True)
+        _write_stl(m, tri, name)
+    allm = trimesh.util.concatenate(list(meshes.values()))
+    lo, hi = allm.bounds
+    rider_lo, rider_hi = meshes["rider"].bounds
     L = float(hi[0] - lo[0])
+    R = float(meta["wheel_radius"])
+    omega = SPEED / (R - SINK)          # rolling without slipping on the road
+    hubs = {k: np.array(v) - [0, 0, SINK] for k, v in meta["hubs"].items()}
 
     # Domain: 3 m ahead (inlet at +x), 6 m behind, 2 m each side, 3 m high.
     x0, x1 = float(lo[0]) - 6.0, float(hi[0]) + 3.0
@@ -55,11 +74,12 @@ def write_case(stl_path: Path, out_dir: Path, frontal_area: float, cores: int = 
     z0, z1 = 0.0, 3.0
     base = 0.08 if fine else 0.1
     nx, ny, nz = (int(round((x1 - x0) / base)), int(round((y1 - y0) / base)), int(round((z1 - z0) / base)))
-    surf = "(4 5)" if fine else "(3 4)"
+    lev = {"rider": "(4 5)" if fine else "(3 4)", "frame": "(4 5)" if fine else "(3 4)",
+           "wheel_front": "(4 5)" if fine else "(3 4)", "wheel_rear": "(4 5)" if fine else "(3 4)"}
 
     U = f"({-SPEED} 0 0)"
     k = 1.5 * (SPEED * 0.01) ** 2
-    omega = k**0.5 / (0.09**0.25 * 0.1)
+    om = k**0.5 / (0.09**0.25 * 0.1)
 
     _w(out / "system/blockMeshDict", "dictionary", "blockMeshDict", f"""
 scale 1;
@@ -79,16 +99,19 @@ boundary
     sides  {{ type patch; faces ((0 1 5 4) (3 7 6 2)); }}
 );
 """)
-    _w(out / "system/surfaceFeatureExtractDict", "dictionary", "surfaceFeatureExtractDict", """
-rider.stl
-{
+    _w(out / "system/surfaceFeatureExtractDict", "dictionary", "surfaceFeatureExtractDict", "".join(f"""
+{n}.stl
+{{
     extractionMethod    extractFromSurface;
     includedAngle       150;
-    subsetFeatures { nonManifoldEdges no; openEdges yes; }
+    subsetFeatures {{ nonManifoldEdges no; openEdges yes; }}
     writeObj            no;
-}
-""")
+}}
+""" for n in PARTS))
     bx0, bx1 = float(lo[0]) - 2.0, float(hi[0]) + 0.3
+    contact = "\n".join(
+        f"    contact_{n} {{ type searchableBox; min ({c[0] - 0.12:.3f} -0.06 0); max ({c[0] + 0.12:.3f} 0.06 0.04); }}"
+        for n, c in hubs.items())
     _w(out / "system/snappyHexMeshDict", "dictionary", "snappyHexMeshDict", f"""
 castellatedMesh true;
 snap            true;
@@ -96,21 +119,31 @@ addLayers       false;
 
 geometry
 {{
-    rider.stl {{ type triSurfaceMesh; name rider; }}
+{chr(10).join(f"    {n}.stl {{ type triSurfaceMesh; name {n}; }}" for n in PARTS)}
     wakeBox   {{ type searchableBox; min ({bx0:.3f} -0.6 0); max ({bx1:.3f} 0.6 {float(hi[2]) + 0.3:.3f}); }}
+    nearBox   {{ type searchableBox; min ({float(lo[0]) - 0.5:.3f} -0.4 0); max ({float(hi[0]) + 0.1:.3f} 0.4 {float(hi[2]) + 0.1:.3f}); }}
+{contact}
 }}
 
 castellatedMeshControls
 {{
-    maxLocalCells       2000000;
-    maxGlobalCells      10000000;
+    maxLocalCells       3000000;
+    maxGlobalCells      12000000;
     minRefinementCells  10;
     maxLoadUnbalance    0.10;
     nCellsBetweenLevels 3;
-    features ( {{ file "rider.eMesh"; level 4; }} );
-    refinementSurfaces {{ rider {{ level {surf}; patchInfo {{ type wall; }} }} }}
+    features ( {" ".join(f'{{ file "{n}.eMesh"; level 4; }}' for n in PARTS)} );
+    refinementSurfaces
+    {{
+{chr(10).join(f"        {n} {{ level {lev[n]}; patchInfo {{ type wall; }} }}" for n in PARTS)}
+    }}
     resolveFeatureAngle 30;
-    refinementRegions {{ wakeBox {{ mode inside; levels ((1e15 2)); }} }}
+    refinementRegions
+    {{
+        wakeBox {{ mode inside; levels ((1e15 2)); }}
+        nearBox {{ mode inside; levels ((1e15 3)); }}
+{chr(10).join(f"        contact_{n} {{ mode inside; levels ((1e15 5)); }}" for n in hubs)}
+    }}
     // deliberately off the block-mesh cell faces
     locationInMesh ({x1 - 0.5 + 0.0317:.4f} 1.5173 2.5131);
     allowFreeStandingZoneFaces true;
@@ -131,7 +164,7 @@ snapControls
 addLayersControls
 {{
     relativeSizes true;
-    layers {{ rider {{ nSurfaceLayers 2; }} }}
+    layers {{ }}
     expansionRatio 1.2;
     finalLayerThickness 0.5;
     minThickness 0.1;
@@ -170,15 +203,70 @@ meshQualityControls
 
 mergeTolerance 1e-6;
 """)
+
+    def coeffs(name, patches):
+        return f"""
+    {name}
+    {{
+        type            forceCoeffs;
+        libs            (forces);
+        writeControl    timeStep;
+        writeInterval   1;
+        log             false;
+        patches         ({" ".join(patches)});
+        rho             rhoInf;
+        rhoInf          1.2;
+        CofR            (0 0 0);
+        liftDir         (0 0 1);
+        dragDir         (-1 0 0);
+        pitchAxis       (0 1 0);
+        magUInf         {SPEED};
+        lRef            {L:.3f};
+        Aref            1;
+    }}"""
+
+    def forces(name, patches, cofr):
+        return f"""
+    {name}
+    {{
+        type            forces;
+        libs            (forces);
+        writeControl    timeStep;
+        writeInterval   1;
+        log             false;
+        patches         ({" ".join(patches)});
+        rho             rhoInf;
+        rhoInf          1.2;
+        CofR            ({cofr[0]:.5f} {cofr[1]:.5f} {cofr[2]:.5f});
+    }}"""
+
+    rx_back = float(rider_lo[0])
+    hip_z = float(meshes["rider"].vertices[:, 2].mean())
+    planes = {
+        "side_mid": ((0, 0.0001, 0), (0, 1, 0)),
+        "side_leg": ((0, 0.10, 0), (0, 1, 0)),
+        "wake_near": ((rx_back - 0.15, 0, 0), (1, 0, 0)),
+        "wake_far": ((rx_back - 1.0, 0, 0), (1, 0, 0)),
+        "top_hip": ((0, 0, hip_z + 0.0001), (0, 0, 1)),
+        "top_knee": ((0, 0, 0.55), (0, 0, 1)),
+    }
+    plane_txt = "\n".join(f"""            {n}
+            {{
+                type cuttingPlane;
+                planeType pointAndNormal;
+                pointAndNormalDict {{ point ({p[0]:.4f} {p[1]:.4f} {p[2]:.4f}); normal ({nn[0]} {nn[1]} {nn[2]}); }}
+                interpolate false;
+            }}""" for n, (p, nn) in planes.items())
+    seed_x = float(hi[0]) + 0.4
     _w(out / "system/controlDict", "dictionary", "controlDict", f"""
 application     simpleFoam;
 startFrom       latestTime;
 startTime       0;
 stopAt          endTime;
-endTime         600;
+endTime         {iterations};
 deltaT          1;
 writeControl    timeStep;
-writeInterval   600;
+writeInterval   {iterations};
 purgeWrite      2;
 writeFormat     binary;
 writePrecision  6;
@@ -189,24 +277,58 @@ runTimeModifiable true;
 
 functions
 {{
-    // Aref = 1, so Cd below is the drag area CdA in m².
-    forceCoeffs1
+    // Aref = 1, so every Cd below is a drag area CdA in m².
+{coeffs("total", PARTS)}
+{coeffs("rider", ["rider"])}
+{coeffs("frame", ["frame"])}
+{coeffs("wheel_front", ["wheel_front"])}
+{coeffs("wheel_rear", ["wheel_rear"])}
+    // pressure vs skin-friction split
+{forces("forces_total", PARTS, (0, 0, 0))}
+    // torque on each spinning wheel about its hub (power to spin it = torque x omega)
+{forces("spin_wheel_front", ["wheel_front"], hubs["wheel_front"])}
+{forces("spin_wheel_rear", ["wheel_rear"], hubs["wheel_rear"])}
+
+    slices
     {{
-        type            forceCoeffs;
-        libs            (forces);
-        writeControl    timeStep;
-        writeInterval   1;
-        log             true;
-        patches         (rider);
-        rho             rhoInf;
-        rhoInf          1.2;
-        CofR            (0 0 0);
-        liftDir         (0 0 1);
-        dragDir         (-1 0 0);
-        pitchAxis       (0 1 0);
-        magUInf         {SPEED};
-        lRef            {L:.3f};
-        Aref            1;
+        type            surfaces;
+        libs            (sampling);
+        writeControl    writeTime;
+        surfaceFormat   raw;
+        fields          (p U);
+        interpolationScheme cell;
+        surfaces
+        {{
+{plane_txt}
+            body
+            {{
+                type patch;
+                patches ({" ".join(PARTS)});
+                interpolate false;
+            }}
+        }}
+    }}
+
+    streamlines
+    {{
+        type            streamLine;
+        libs            (fieldFunctionObjects);
+        executeControl  writeTime;
+        writeControl    writeTime;
+        setFormat       vtk;
+        direction       forward;
+        lifeTime        10000;
+        nSubCycle       5;
+        cloud           particleTracks;
+        fields          (U p);
+        seedSampleSet
+        {{
+            type    uniform;
+            axis    xyz;
+            start   ({seed_x:.4f} 0.0513 0.0517);
+            end     ({seed_x:.4f} 0.0513 {float(hi[2]) + 0.1:.4f});
+            nPoints 40;
+        }}
     }}
 }}
 """)
@@ -260,9 +382,17 @@ RAS { RASModel kOmegaSST; turbulence on; printCoeffs on; }
         body = f"\ndimensions      {dim};\ninternalField   uniform {internal};\nboundaryField\n{{\n"
         body += '    #includeEtc "caseDicts/setConstraintTypes"\n'
         for patch, spec in bc.items():
-            body += f"    {patch:7s} {{ {spec} }}\n"
+            body += f"    {patch:11s} {{ {spec} }}\n"
         body += "}\n"
         _w(out / "0.orig" / name, cls, name, body)
+
+    def walls(spec):
+        return {n: spec for n in PARTS}
+
+    def spin(n):
+        c = hubs[n]
+        return (f"type rotatingWallVelocity; origin ({c[0]:.5f} {c[1]:.5f} {c[2]:.5f}); axis (0 1 0); "
+                f"omega constant {omega:.4f}; value uniform (0 0 0);")
 
     slip = "type slip;"
     field("U", "volVectorField", "[0 1 -1 0 0 0 0]", U, {
@@ -270,40 +400,41 @@ RAS { RASModel kOmegaSST; turbulence on; printCoeffs on; }
         "outlet": "type inletOutlet; inletValue uniform (0 0 0); value $internalField;",
         "ground": f"type fixedValue; value uniform {U};",   # road moving under the rider
         "top": slip, "sides": slip,
-        "rider": "type noSlip;",
+        "rider": "type noSlip;", "frame": "type noSlip;",
+        "wheel_front": spin("wheel_front"), "wheel_rear": spin("wheel_rear"),
     })
     field("p", "volScalarField", "[0 2 -2 0 0 0 0]", "0", {
         "inlet": "type zeroGradient;", "outlet": "type fixedValue; value uniform 0;",
-        "ground": "type zeroGradient;", "top": slip, "sides": slip, "rider": "type zeroGradient;",
+        "ground": "type zeroGradient;", "top": slip, "sides": slip, **walls("type zeroGradient;"),
     })
     field("k", "volScalarField", "[0 2 -2 0 0 0 0]", f"{k:.5g}", {
         "inlet": "type fixedValue; value $internalField;",
         "outlet": "type inletOutlet; inletValue $internalField; value $internalField;",
         "ground": "type kqRWallFunction; value $internalField;", "top": slip, "sides": slip,
-        "rider": "type kqRWallFunction; value $internalField;",
+        **walls("type kqRWallFunction; value $internalField;"),
     })
-    field("omega", "volScalarField", "[0 0 -1 0 0 0 0]", f"{omega:.5g}", {
+    field("omega", "volScalarField", "[0 0 -1 0 0 0 0]", f"{om:.5g}", {
         "inlet": "type fixedValue; value $internalField;",
         "outlet": "type inletOutlet; inletValue $internalField; value $internalField;",
         "ground": "type omegaWallFunction; value $internalField;", "top": slip, "sides": slip,
-        "rider": "type omegaWallFunction; value $internalField;",
+        **walls("type omegaWallFunction; value $internalField;"),
     })
     field("nut", "volScalarField", "[0 2 -1 0 0 0 0]", "0", {
         "inlet": "type calculated; value uniform 0;", "outlet": "type calculated; value uniform 0;",
         "ground": "type nutkWallFunction; value uniform 0;", "top": "type calculated; value uniform 0;",
-        "sides": "type calculated; value uniform 0;", "rider": "type nutkWallFunction; value uniform 0;",
+        "sides": "type calculated; value uniform 0;", **walls("type nutkWallFunction; value uniform 0;"),
     })
 
     allrun = out / "Allrun"
-    allrun.write_text(f"""#!/bin/sh
-cd "${{0%/*}}" || exit
-. ${{WM_PROJECT_DIR:?}}/bin/tools/RunFunctions
+    allrun.write_text("""#!/bin/sh
+cd "${0%/*}" || exit
+. ${WM_PROJECT_DIR:?}/bin/tools/RunFunctions
 restore0Dir
 runApplication surfaceFeatureExtract
 runApplication blockMesh
 runApplication decomposePar -copyZero
-runParallel snappyHexMesh -overwrite || {{ echo "snappyHexMesh failed: see log.snappyHexMesh"; exit 1; }}
-grep -q "FOAM FATAL" log.snappyHexMesh && {{ echo "snappyHexMesh failed: see log.snappyHexMesh"; exit 1; }}
+runParallel snappyHexMesh -overwrite || { echo "snappyHexMesh failed: see log.snappyHexMesh"; exit 1; }
+grep -q "FOAM FATAL" log.snappyHexMesh && { echo "snappyHexMesh failed: see log.snappyHexMesh"; exit 1; }
 restore0Dir -processor
 runParallel checkMesh
 runParallel potentialFoam
@@ -311,17 +442,25 @@ runParallel $(getApplication)
 runApplication reconstructParMesh -constant
 runApplication reconstructPar -latestTime
 touch rider.foam
-python3 cda.py 2>/dev/null || tail -n 5 postProcessing/forceCoeffs1/0/coefficient.dat
+tail -n 3 postProcessing/total/0/coefficient.dat
 """)
-    (out / "run_docker.sh").write_text("""#!/bin/sh
+    run_info = {"speed_ms": SPEED, "rho": 1.2, "omega": omega, "wheel_radius": R, "mass_kg": mass_kg,
+                "rider_frontal_area": meta.get("rider_frontal_area"),
+                "total_frontal_area": meta.get("total_frontal_area"), "hubs": {k: v.tolist() for k, v in hubs.items()},
+                "planes": {n: {"point": list(p), "normal": list(nn)} for n, (p, nn) in planes.items()}}
+    (out / "case_info.json").write_text(json.dumps(run_info, indent=2))
+    here_py = sys.executable or "python3"
+    (out / "run_docker.sh").write_text(f"""#!/bin/sh
 # Run this case in the ESI OpenFOAM Docker image (downloads it the first time).
 cd "$(dirname "$0")" || exit 1
-IMAGE="${OPENFOAM_IMAGE:-opencfd/openfoam-default}"
+IMAGE="${{OPENFOAM_IMAGE:-opencfd/openfoam-default}}"
 docker run --rm -it -v "$PWD":/case \\
   -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \\
-  "$IMAGE" bash -c 'for f in /usr/lib/openfoam/openfoam*/etc/bashrc; do . "$f"; done; cd /case && ./Allrun'
-# The image has no Python, so summarise the drag area here on the Mac.
-command -v python3 >/dev/null && python3 cda.py
+  "$IMAGE" bash -c 'for f in /usr/lib/openfoam/openfoam*/etc/bashrc; do . "$f"; done; cd /case && ./Allrun' || exit 1
+# The image has no Python, so the numbers and pictures are made here on the Mac.
+PY="${{PERLUSTRO_PYTHON:-{here_py}}}"
+[ -x "$PY" ] || PY=python3
+"$PY" results.py
 """)
     (out / "Allclean").write_text("""#!/bin/sh
 cd "${0%/*}" || exit
@@ -330,73 +469,49 @@ cleanCase0
 """)
     for f in (allrun, out / "Allclean", out / "run_docker.sh"):
         f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    (out / "cda.py").write_text('''"""Average drag area over the last 100 iterations. Cd here is CdA in m² (Aref = 1)."""
-import glob
-rows = []
-for f in sorted(glob.glob("postProcessing/forceCoeffs1/*/coefficient*.dat")):
-    head = None
-    for line in open(f):
-        if line.startswith("#"):
-            parts = line[1:].split()
-            if "Cd" in parts:
-                head = parts
-            continue
-        v = line.split()
-        if head and len(v) == len(head):
-            rows.append(dict(zip(head, map(float, v))))
-last = rows[-100:]
-cda = sum(r["Cd"] for r in last) / len(last)
-print(f"CdA (rider + bike) ~ {cda:.3f} m^2 over the last {len(last)} iterations")
-print(f"Drag at 40 km/h ~ {0.5 * 1.2 * 11.11**2 * cda:.1f} N, power to overcome it ~ {0.5 * 1.2 * 11.11**3 * cda:.0f} W")
-''')
+    shutil.copy(Path(__file__).with_name("cfd_results.py"), out / "results.py")
     (out / "README.md").write_text(f"""# Perlustro rider CFD case (preliminary)
 
-Steady RANS (simpleFoam, k-omega SST, wall functions) around a rough rider +
-bike shape posed from your video. Air at 40 km/h ({SPEED} m/s), moving ground.
-Rider frontal area of the shape: {frontal_area:.3f} m².
+Steady RANS (simpleFoam, k-omega SST, wall functions) around a rider + bike
+shape posed from your video, at 40 km/h ({SPEED} m/s), like a rolling-road
+wind tunnel: the ground moves at road speed and both wheels spin at
+{omega:.1f} rad/s (tyres sit {SINK*1000:.0f} mm into the road to make a contact patch).
+Frontal area: rider {meta.get("rider_frontal_area", 0):.3f} m², rider + bike {meta.get("total_frontal_area", 0):.3f} m².
 
-## Run with Docker (ESI OpenFOAM image)
+## Run
 
 ```
-cd {out.name}
 ./run_docker.sh
 ```
 
-which runs:
+Meshes, solves {iterations} iterations on {cores} cores (change `system/decomposeParDict`),
+then runs `results.py` on the Mac, which writes `results/`:
 
-```
-docker run --rm -it -v "$PWD":/case \\
-  -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \\
-  opencfd/openfoam-default \\
-  bash -c 'for f in /usr/lib/openfoam/openfoam*/etc/bashrc; do . "$f"; done; cd /case && ./Allrun'
-python3 cda.py
-```
+- `summary.md` / `summary.json`: CdA in total and per part (rider, frame,
+  each wheel), pressure vs skin-friction drag, lift and side force, power to
+  spin the wheels, drag watts at 30-45 km/h, speed at 200-300 W, time for
+  40 and 180 km, and how steady the result was over the last iterations.
+- `side_mid.png`, `side_leg.png`: air speed and streamlines through the
+  bike's centre line and through the near leg.
+- `top_hip.png`, `top_knee.png`: seen from above at hip and knee height.
+- `wake_near.png`, `wake_far.png`: total-pressure loss behind the rider
+  (the wake, as a wind-tunnel rake would see it).
+- `surface_pressure.png`: pressure on the rider and bike, front and side.
+- `convergence.png`: CdA per part through the run.
 
-(The image starts in /root, hence the `cd`; it runs as root, hence the two
-MPI variables. Tested with opencfd/openfoam-default v2512: about 1.1 million
-cells, meshing about 1 minute on 4 cores. Run the full 600 iterations for a
-converged CdA; 30 iterations is only a smoke test.)
-
-Uses {cores} cores (change `system/decomposeParDict`). The default mesh is
-coarse (a few million cells, roughly 20-60 min on a laptop); `--fine` style
-settings are in `system/snappyHexMeshDict` (`refinementSurfaces` level).
-
-## Result
-
-`Cd` in `postProcessing/forceCoeffs1/0/coefficient.dat` is the **drag area
-CdA in m²** because `Aref` is 1. `python3 cda.py` averages the last 100
-iterations. Open `rider.foam` in ParaView to look at the flow.
+Pictures need matplotlib (`pip install matplotlib`; Perlustro's own .venv has it).
+For 3D streamlines open `rider.foam` in ParaView (also `postProcessing/streamlines`).
 
 ## Coordinates
 
-x = direction of travel (air flows toward −x), y = rider's left, z = up,
-ground at z = 0, geometry lifted {LIFT*100:.0f} cm so the tyres clear the ground.
+x = direction of travel (air flows toward −x), y = rider's left, z = up, road at z = 0.
 
 ## Caveats
 
-Capsule-and-ellipsoid body, no layers, coarse mesh, steady RANS: use it to
-compare two positions built the same way, not as an absolute CdA. If you
-use the OpenFOAM Foundation image (openfoam.org, v10+) instead, rename
+Capsule-and-ellipsoid body, no spokes or cables, no boundary layers, coarse
+mesh, steady RANS: compare two positions built the same way rather than
+trusting the absolute CdA. Spokes would add roughly 5-10 W at 40 km/h.
+If you use the OpenFOAM Foundation image (openfoam.org) instead, rename
 `constant/turbulenceProperties` to `momentumTransport`,
 `constant/transportProperties` to `physicalProperties`, and use
 `surfaceFeatures` instead of `surfaceFeatureExtract`.

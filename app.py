@@ -207,6 +207,34 @@ with tab_now:
                                         help="0 = cranks level with this side's foot forward. Several angles "
                                              "give a drag-through-the-pedal-stroke profile.")
                 cores = st.slider("CPU cores for OpenFOAM", 1, 12, 4)
+                from perlustro import bike as bike_mod
+                BIKE_PATH = OUTPUT / "bike.json"
+                g0 = bike_mod.load(BIKE_PATH)
+                helmet = st.radio("Helmet", ["TT (long tail)", "Road", "None"], horizontal=True,
+                                  index=0 if r.mode == "triathlon" else 1)
+                with st.popover("Bike geometry (from the maker's chart)"):
+                    st.caption("Defaults are a typical tri bike. Saddle and bars come from your video; "
+                               "these set the frame and wheels.")
+                    c1, c2 = st.columns(2)
+                    gnew = bike_mod.BikeGeometry(
+                        stack_mm=c1.number_input("Stack (mm)", 400.0, 700.0, float(g0.stack_mm), 1.0),
+                        reach_mm=c2.number_input("Reach (mm)", 300.0, 500.0, float(g0.reach_mm), 1.0),
+                        head_tube_mm=c1.number_input("Head tube (mm)", 60.0, 250.0, float(g0.head_tube_mm), 1.0),
+                        head_angle_deg=c2.number_input("Head angle (°)", 68.0, 76.0, float(g0.head_angle_deg), 0.1),
+                        wheelbase_mm=c1.number_input("Wheelbase (mm)", 900.0, 1150.0, float(g0.wheelbase_mm), 1.0),
+                        chainstay_mm=c2.number_input("Chainstay (mm)", 380.0, 460.0, float(g0.chainstay_mm), 1.0),
+                        bb_drop_mm=c1.number_input("BB drop (mm)", 50.0, 90.0, float(g0.bb_drop_mm), 1.0),
+                        tyre_width_mm=c2.number_input("Tyre width (mm)", 20.0, 40.0, float(g0.tyre_width_mm), 1.0),
+                        front_rim_depth_mm=c1.number_input("Front rim depth (mm)", 15.0, 100.0,
+                                                           float(g0.front_rim_depth_mm), 1.0),
+                        rear_rim_depth_mm=c2.number_input("Rear rim depth (mm)", 15.0, 100.0,
+                                                          float(g0.rear_rim_depth_mm), 1.0),
+                        rear_disc=c1.checkbox("Rear disc wheel", g0.rear_disc),
+                        aero_frame=c2.checkbox("Aero tube shapes", g0.aero_frame),
+                        bike_weight_kg=c1.number_input("Bike weight (kg)", 5.0, 15.0, float(g0.bike_weight_kg), 0.1),
+                    )
+                    if gnew != g0:
+                        bike_mod.save(gnew, BIKE_PATH)
                 use_outline = st.checkbox("Measure body thickness from the video outline", value=True,
                                           help="Tape measurements in Rider profile take priority over this.")
                 if st.button("Build CFD model", disabled=not angles):
@@ -234,10 +262,11 @@ with tab_now:
                                 half = (prof.pad_width_cm or 20) / 200
                             else:
                                 half = (prof.hood_width_cm or 40) / 200
-                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half, body)
-                            import trimesh
-                            area = cfd.projected_area(trimesh.load(paths["rider"]))
-                            openfoam.write_case(paths["rider_bike"], d / "openfoam_case", area, cores=cores)
+                            cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half, body, bike=gnew,
+                                       helmet={"TT (long tail)": "tt", "Road": "road"}.get(helmet, "none"),
+                                       aero_bars=r.mode == "triathlon")
+                            mass = (prof.weight_kg + gnew.bike_weight_kg) if prof.weight_kg else None
+                            openfoam.write_case(d / "geometry", d / "openfoam_case", cores=cores, mass_kg=mass)
                         zip_path = shutil.make_archive(str(r.out_dir / "perlustro_cfd"), "zip", root)
                     st.session_state.cfd_zip = zip_path
                 if st.session_state.get("cfd_zip"):
@@ -253,6 +282,17 @@ with tab_now:
                     st.download_button("Download CFD files (.zip)", z.read_bytes(), file_name=z.name)
                     st.code(f'cd "{z.parent / "cfd" / "crank_000" / "openfoam_case"}"\n./run_docker.sh',
                             language="bash")
+                # Results of any case that has been run (run_docker.sh writes results/)
+                for summ in sorted((r.out_dir / "cfd").glob("crank_*/openfoam_case/results/summary.md")):
+                    res = summ.parent
+                    st.markdown(f"**CFD results, {res.parent.parent.name.replace('_', ' ')}°**")
+                    st.markdown(summ.read_text().split("\n", 2)[2])
+                    pics = [p for p in ("side_mid", "side_leg", "top_hip", "top_knee", "wake_near", "wake_far",
+                                        "surface_pressure", "convergence") if (res / f"{p}.png").exists()]
+                    for i in range(0, len(pics), 2):
+                        cols = st.columns(2)
+                        for c, pname in zip(cols, pics[i:i + 2]):
+                            c.image(str(res / f"{pname}.png"), use_container_width=True)
 
         st.subheader("Your position")
         i1, i2 = st.columns(2)

@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 SEGMENTS = {  # name -> (joint a, joint b, points along a->b to measure)
-    "thigh": ("hip", "knee", (0.45, 0.55, 0.65)),
+    "thigh": ("hip", "knee", (0.55, 0.65, 0.75)),   # the hip landmark sits high, so this is mid-thigh
     "calf": ("knee", "ankle", (0.25, 0.35, 0.45)),
     "upper_arm": ("shoulder", "elbow", (0.55, 0.65, 0.75)),
     "forearm": ("elbow", "wrist", (0.3, 0.4, 0.5)),
@@ -20,7 +20,7 @@ SEGMENTS = {  # name -> (joint a, joint b, points along a->b to measure)
 }
 # Overlaps with another body part only ever make a reading too big, so the
 # true thickness is near the low end of many readings.
-PERCENTILE = {"chest": 50, "thigh": 15, "calf": 15, "upper_arm": 15, "forearm": 25}
+PERCENTILE = {"chest": 50, "thigh": 5, "calf": 15, "upper_arm": 15, "forearm": 25}
 
 
 def _landmarker(model_path):
