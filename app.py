@@ -216,10 +216,7 @@ with tab_now:
                     z = Path(st.session_state.cfd_zip)
                     st.success(f"Saved to {z.parent / 'cfd'}")
                     st.download_button("Download CFD files (.zip)", z.read_bytes(), file_name=z.name)
-                    st.code(f'cd "{z.parent / "cfd" / "crank_000" / "openfoam_case"}"\n'
-                            "docker run --rm -it -v \"$PWD\":/home/openfoam/case -w /home/openfoam/case \\\n"
-                            "  opencfd/openfoam-default:2406 \\\n"
-                            "  bash -c 'source /usr/lib/openfoam/openfoam2406/etc/bashrc && ./Allrun'",
+                    st.code(f'cd "{z.parent / "cfd" / "crank_000" / "openfoam_case"}"\n./run_docker.sh',
                             language="bash")
 
         st.subheader("Your position")

@@ -311,12 +311,20 @@ runApplication reconstructPar -latestTime
 touch rider.foam
 python3 cda.py 2>/dev/null || tail -n 5 postProcessing/forceCoeffs1/0/coefficient.dat
 """)
+    (out / "run_docker.sh").write_text("""#!/bin/sh
+# Run this case in the ESI OpenFOAM Docker image (downloads it the first time).
+cd "$(dirname "$0")" || exit 1
+IMAGE="${OPENFOAM_IMAGE:-opencfd/openfoam-default}"
+docker run --rm -it -v "$PWD":/case \\
+  -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \\
+  "$IMAGE" bash -c 'cd /case && ./Allrun'
+""")
     (out / "Allclean").write_text("""#!/bin/sh
 cd "${0%/*}" || exit
 . ${WM_PROJECT_DIR:?}/bin/CleanFunctions
 cleanCase0
 """)
-    for f in (allrun, out / "Allclean"):
+    for f in (allrun, out / "Allclean", out / "run_docker.sh"):
         f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     (out / "cda.py").write_text('''"""Average drag area over the last 100 iterations. Cd here is CdA in m² (Aref = 1)."""
 import glob
@@ -347,10 +355,19 @@ Rider frontal area of the shape: {frontal_area:.3f} m².
 
 ```
 cd {out.name}
-docker run --rm -it -v "$PWD":/home/openfoam/case -w /home/openfoam/case \\
-  opencfd/openfoam-default:2406 \\
-  bash -c 'source /usr/lib/openfoam/openfoam2406/etc/bashrc && ./Allrun'
+./run_docker.sh
 ```
+
+which runs:
+
+```
+docker run --rm -it -v "$PWD":/case \\
+  -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \\
+  opencfd/openfoam-default bash -c 'cd /case && ./Allrun'
+```
+
+(The image's entry point sets up OpenFOAM and starts in /root, hence the
+`cd`; it runs as root, hence the two MPI variables.)
 
 Uses {cores} cores (change `system/decomposeParDict`). The default mesh is
 coarse (a few million cells, roughly 20-60 min on a laptop); `--fine` style
