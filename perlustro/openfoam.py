@@ -321,7 +321,7 @@ docker run --rm -it -v "$PWD":/case \\
 """)
     (out / "Allclean").write_text("""#!/bin/sh
 cd "${0%/*}" || exit
-. ${WM_PROJECT_DIR:?}/bin/CleanFunctions
+. ${WM_PROJECT_DIR:?}/bin/tools/CleanFunctions
 cleanCase0
 """)
     for f in (allrun, out / "Allclean", out / "run_docker.sh"):
