@@ -1,0 +1,102 @@
+"""Tests using a synthetic rider whose joint angles are known exactly."""
+
+import numpy as np
+import pytest
+
+from perlustro import analysis, rules
+from perlustro.geometry import angle_at, fit_circle, tilt_from_vertical
+from perlustro.pose import LANDMARKS, PoseTrack
+
+THIGH, SHIN, CRANK = 420.0, 420.0, 170.0
+HIP = np.array([500.0, 400.0])
+BB = np.array([420.0, 1080.0])  # rider faces image-left: BB is forward of the hip
+
+
+def _knee(hip, ankle, forward):
+    """Two-link inverse kinematics: knee position given hip and ankle."""
+    d = ankle - hip
+    L = np.linalg.norm(d)
+    a = (THIGH**2 - SHIN**2 + L**2) / (2 * L)
+    h = np.sqrt(max(THIGH**2 - a**2, 0))
+    mid = hip + a * d / L
+    perp = np.array([-d[1], d[0]]) / L
+    k1, k2 = mid + h * perp, mid - h * perp
+    # knee points towards the front of the bike
+    return k1 if (k1[0] - hip[0]) * forward > (k2[0] - hip[0]) * forward else k2
+
+
+def synthetic_track(revs=5, fps=30.0, rpm=90.0, forward=-1):
+    n = int(revs * 60 / rpm * fps)
+    t = np.arange(n) / fps
+    theta = 2 * np.pi * rpm / 60 * t
+    pedal = BB + CRANK * np.column_stack([np.cos(theta), np.sin(theta)])
+    ankle = pedal + np.array([0.0, -60.0])
+    knee = np.array([_knee(HIP, a, forward) for a in ankle])
+    shoulder = np.tile(HIP + np.array([forward * 520.0, -220.0]), (n, 1))
+    elbow = np.tile(shoulder[0] + np.array([forward * 60.0, 300.0]), (n, 1))
+    joints = dict(
+        shoulder=shoulder, elbow=elbow, wrist=elbow + [forward * 250.0, 0],
+        hip=np.tile(HIP, (n, 1)), knee=knee, ankle=ankle,
+        heel=pedal + [-forward * 70.0, 0], foot_index=pedal + [forward * 70.0, 0],
+    )
+    far = {j: v + 5 for j, v in joints.items()}
+    xy = {"left": joints, "right": far}
+    vis = {"left": {j: np.full(n, 0.99) for j in joints}, "right": {j: np.full(n, 0.3) for j in joints}}
+    return PoseTrack(fps, 1080, 1920, np.arange(n), xy, vis), joints
+
+
+def test_angle_at_right_angle():
+    assert angle_at([1, 0], [0, 0], [0, 1]) == pytest.approx(90)
+
+
+def test_fit_circle_recovers_centre():
+    th = np.linspace(0, 2 * np.pi, 50)
+    pts = np.column_stack([3 + 2 * np.cos(th), -1 + 2 * np.sin(th)])
+    c, r = fit_circle(pts)
+    assert c == pytest.approx([3, -1], abs=1e-6)
+    assert r == pytest.approx(2, abs=1e-6)
+
+
+def test_tilt_sign_follows_riding_direction():
+    # elbow ahead of shoulder for a rider facing left
+    assert tilt_from_vertical([100, 0], [90, 100], forward=-1) > 0
+    assert tilt_from_vertical([100, 0], [90, 100], forward=1) < 0
+
+
+def test_synthetic_rider_matches_ground_truth():
+    track, j = synthetic_track()
+    fit_rules = rules.load_rules()
+    a = analysis.analyse(track, rules.measures(fit_rules))
+
+    knee = angle_at(j["hip"], j["knee"], j["ankle"])
+    assert a.side == "left"
+    assert a.forward == -1
+    assert len(a.revolutions) >= 4
+    assert a.cadence_rpm == pytest.approx(90, rel=0.02)
+    assert a.joints["bottom_bracket"][0] == pytest.approx(BB, abs=1.0)
+    assert a.values["knee_extension_bdc"] == pytest.approx(knee.max(), abs=1.5)
+    assert a.values["knee_flexion_tdc"] == pytest.approx(knee.min(), abs=1.5)
+    hip = angle_at(j["shoulder"][0], HIP, BB)
+    assert a.values["hip_angle_fitter"] == pytest.approx(hip, abs=0.5)
+    assert a.values["upper_arm_from_vertical"] > 0
+
+
+def test_scoring_statuses():
+    fit_rules = rules.load_rules()
+    s = {x.metric: x for x in rules.score(fit_rules, {
+        "knee_extension_bdc": 144, "hip_angle_fitter": 90, "shoulder_angle": 98, "torso_angle": 20,
+    })}
+    assert s["knee_extension_bdc"].status == "in_target"
+    assert s["hip_angle_fitter"].status == "too_low" and s["hip_angle_fitter"].advice
+    assert s["shoulder_angle"].status == "acceptable"
+    assert s["torso_angle"].status == "info"
+
+
+def test_every_scored_rule_is_complete():
+    for key, m in rules.load_rules()["metrics"].items():
+        if m.get("scored", True):
+            lo, hi = m["target"]
+            alo, ahi = m["acceptable"]
+            assert alo <= lo < hi <= ahi, key
+            assert m["advice"]["too_low"] and m["advice"]["too_high"], key
+        assert m["measure"] in analysis.AGGREGATORS, key

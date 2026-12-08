@@ -1,0 +1,55 @@
+"""Load fit rules and score measurements against them."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+DEFAULT_RULES = Path(__file__).resolve().parent.parent / "fit_rules" / "tri_tt_ranges.yaml"
+
+
+@dataclass
+class Score:
+    metric: str
+    label: str
+    value: float
+    status: str          # "in_target", "acceptable", "too_low", "too_high", "info"
+    target: tuple[float, float] | None
+    acceptable: tuple[float, float] | None
+    confidence: str | None
+    advice: str | None
+
+
+def load_rules(path: str | Path | None = None) -> dict:
+    with open(path or DEFAULT_RULES) as f:
+        return yaml.safe_load(f)
+
+
+def measures(rules: dict) -> dict[str, str]:
+    return {k: m["measure"] for k, m in rules["metrics"].items()}
+
+
+def score(rules: dict, values: dict[str, float]) -> list[Score]:
+    out = []
+    for key, m in rules["metrics"].items():
+        if key not in values:
+            continue
+        v = values[key]
+        if not m.get("scored", True):
+            out.append(Score(key, m["label"], v, "info", None, None, None, None))
+            continue
+        lo, hi = m["target"]
+        alo, ahi = m["acceptable"]
+        advice = None
+        if lo <= v <= hi:
+            status = "in_target"
+        elif alo <= v <= ahi:
+            status = "acceptable"
+            advice = m["advice"]["too_low" if v < lo else "too_high"]
+        else:
+            status = "too_low" if v < alo else "too_high"
+            advice = m["advice"][status]
+        out.append(Score(key, m["label"], v, status, (lo, hi), (alo, ahi), m.get("confidence"), advice))
+    return out

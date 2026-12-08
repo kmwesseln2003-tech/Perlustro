@@ -9,7 +9,7 @@ can be changed without touching code.
 | Measurement | Target | OK range | How sure | Main fix |
 |---|---|---|---|---|
 | Knee angle, bottom of stroke | 140-148° | 137-150° | High | Saddle height |
-| Knee angle, top of stroke | 105-115° | 100-118° | Low | Saddle height, crank length |
+| Knee angle, top of stroke | 65-75° | 62-80° | Low | Saddle height, crank length |
 | Hip angle (shoulder-hip-bottom bracket) | 97-103° | 95-105° | Medium | Arm pad height, saddle fore/aft |
 | Shoulder angle (hip-shoulder-elbow) | 85-95° | 80-100° | Medium | Reach to arm pads |
 | Upper arm from vertical | 0-15° | -5 to 20° | Low | Arm pad fore/aft |
@@ -26,8 +26,9 @@ torso angle from horizontal, closed hip angle at top of stroke, and ankle angle.
   the bottom of the stroke (about 137-150° included). Static measurements (a
   goniometer with the rider stopped) read roughly 5-8° more bent than dynamic,
   which is why Perlustro only uses dynamic numbers. Record at race effort.
-- **Knee at the top.** About 110° is the value fitters commonly quote from
-  motion capture. Treat as a hint.
+- **Knee at the top.** Fitters commonly quote about 110° of knee *flexion* at
+  the top from motion capture, which is about 70° as an included angle. Treat
+  as a hint.
 - **Hip angle.** Slowtwitch reports riders almost always self-select 95-105°,
   measured from the hip to the shoulder and hip to the bottom bracket; BikeFit
   aims for about 100°. This is the main aero-versus-power trade-off: open it by
@@ -42,8 +43,10 @@ torso angle from horizontal, closed hip angle at top of stroke, and ankle angle.
 - One side-on camera only sees the side facing it. Knee tracking (knees
   wobbling in and out) needs a front view, planned for later.
 - Pose models place joints at estimated centres, not the bony landmarks a
-  fitter palpates, so expect a few degrees of difference. Stickers on hip,
-  knee, ankle, shoulder and elbow help.
+  fitter palpates, so expect a few degrees of difference. On cyclists the
+  model tends to put the hip a little high and behind the true hip joint,
+  which can read the hip angle a few degrees open. Fitted clothing and good
+  light help most.
 - Flexibility, injury history and race distance matter. These ranges are a
   starting point, not a prescription.
 

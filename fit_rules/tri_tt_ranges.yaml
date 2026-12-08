@@ -43,17 +43,19 @@ metrics:
     description: Most closed knee angle across the pedal stroke (top dead centre).
     landmarks: [hip, knee, ankle]
     measure: min_over_stroke
-    target: [105, 115]
-    acceptable: [100, 118]
+    target: [65, 75]
+    acceptable: [62, 80]
     confidence: low
     sources: [slowtwitch_forum_retul_knee]
     notes: >
-      About 110 deg is a common dynamic value quoted by fitters. Driven mostly by
-      saddle height and crank length; very closed values suggest shorter cranks.
+      Fitters commonly quote about 110 deg of knee FLEXION at the top from
+      motion capture, which is an included angle of about 70 deg. Driven mostly
+      by saddle height and crank length.
     advice:
       too_low: >
-        Knee is very closed at the top. Check saddle height first; if that is
-        right, shorter cranks (many TT riders use 165 mm or less) open this up.
+        Knee is very closed at the top, which loads the knee and closes the hip.
+        Check saddle height first; if that is right, shorter cranks (many TT
+        riders use 165 mm or less) open this up.
       too_high: >
         Knee is quite open at the top; usually a side effect of a high saddle.
         Check the bottom-of-stroke knee angle.
