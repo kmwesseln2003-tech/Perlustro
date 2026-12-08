@@ -44,7 +44,7 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
     if view == "front":
         a = front.analyse_front(track, rules.measures(fit_rules))
     else:
-        a = analysis.analyse(track, rules.measures(fit_rules), side=side)
+        a = analysis.analyse(track, rules.measures(fit_rules), side=side, offsets=rules.load_offsets())
     checks = quality.check(track, view, a.side if view == "side" else None, len(a.revolutions))
     scores = rules.score(fit_rules, a.values)
     recs = coach.recommend(scores)

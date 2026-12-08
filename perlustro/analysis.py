@@ -80,8 +80,21 @@ AGGREGATORS = {
 }
 
 
-def analyse(track: PoseTrack, measures: dict[str, str], side: str | None = None) -> StrokeAnalysis:
-    """Compute every metric in `measures` (metric id -> aggregation name)."""
+CALIBRATED = {
+    "knee": ["knee_extension_bdc", "knee_flexion_tdc"],
+    "hip": ["hip_angle_fitter", "closed_hip_tdc"],
+    "elbow": ["elbow_angle"],
+    "shoulder": ["shoulder_angle"],
+}
+
+
+def analyse(track: PoseTrack, measures: dict[str, str], side: str | None = None,
+            offsets: dict[str, float] | None = None) -> StrokeAnalysis:
+    """Compute every metric in `measures` (metric id -> aggregation name).
+
+    `offsets` (joint -> degrees) corrects known pose-model bias, see
+    fit_rules/calibration.yaml.
+    """
     side = side or pick_side(track)
     smooth = max(1, int(round(track.fps / 15)))
     J = {j: _clean(track.xy[side][j], track.visibility[side][j], smooth) for j in track.xy[side]}
@@ -113,6 +126,11 @@ def analyse(track: PoseTrack, measures: dict[str, str], side: str | None = None)
         "ankle_angle": angle_at(J["knee"], J["ankle"], J["foot_index"]),
         "elbow_angle": angle_at(J["shoulder"], J["elbow"], J["wrist"]),
     }
+
+    for joint, delta in (offsets or {}).items():
+        for name in CALIBRATED.get(joint, []):
+            if delta:
+                series[name] = series[name] + delta
 
     values, spread = {}, {}
     windows = revs or [(0, len(phase))]
