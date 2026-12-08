@@ -52,7 +52,19 @@ with st.sidebar:
                              help="Used to scale front-view videos in the aero position. 0 = unknown.")
         hw = st.number_input("Hood width, centre to centre (cm)", 0.0, 60.0, float(prof.hood_width_cm or 0.0), 0.5,
                              help="Used to scale front-view road videos. 0 = unknown.")
-        new = profile_mod.Profile(h, w, pw or None, hw or None)
+        st.markdown("**Body measurements for the CFD model** (optional, cm)")
+        st.caption("A tape measure and a mirror. Leave 0 to use averages for your height.")
+        MEAS = [("shoulder_width_cm", "Shoulder width (outside to outside)"),
+                ("chest_width_cm", "Chest width (under the armpits)"),
+                ("chest_depth_cm", "Chest depth (front to back)"),
+                ("hip_width_cm", "Hip width (widest point)"),
+                ("thigh_circ_cm", "Thigh, around the thickest part"),
+                ("calf_circ_cm", "Calf, around the thickest part"),
+                ("upper_arm_circ_cm", "Upper arm, relaxed"),
+                ("forearm_circ_cm", "Forearm, thickest part")]
+        meas = {k: st.number_input(label, 0.0, 120.0, float(getattr(prof, k) or 0.0), 0.5, key=k) or None
+                for k, label in MEAS}
+        new = profile_mod.Profile(h, w, pw or None, hw or None, **meas)
         if new != prof:
             profile_mod.save(new, PROFILE_PATH)
             prof = new
@@ -206,7 +218,7 @@ with tab_now:
                                 half = (prof.pad_width_cm or 20) / 200
                             else:
                                 half = (prof.hood_width_cm or 40) / 200
-                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half)
+                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half, prof.body())
                             import trimesh
                             area = cfd.projected_area(trimesh.load(paths["rider"]))
                             openfoam.write_case(paths["rider_bike"], d / "openfoam_case", area, cores=cores)

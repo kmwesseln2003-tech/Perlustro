@@ -38,6 +38,20 @@ TORSO_HALF_WIDTH, TORSO_HALF_DEPTH = 0.095, 0.062
 class Pose3D:
     joints: dict[str, np.ndarray]   # name -> (3,) metres
     height_m: float
+    body: dict | None = None        # tape measurements in metres (see profile.Profile.body)
+
+    def size(self, key: str, default_ratio: float) -> float:
+        """A body size in metres: measured if available, else ratio × height."""
+        b = self.body or {}
+        circ = {"r_thigh": "thigh_circ", "r_shank": "calf_circ", "r_uarm": "upper_arm_circ",
+                "r_farm": "forearm_circ"}
+        if key in circ and circ[key] in b:
+            return b[circ[key]] / (2 * np.pi)
+        half = {"torso_half_width": "chest_width", "torso_half_depth": "chest_depth",
+                "hip_half_width": "hip_width"}
+        if key in half and half[key] in b:
+            return b[half[key]] / 2
+        return default_ratio * self.height_m
 
 
 def _capsule(p, q, r):
@@ -73,7 +87,7 @@ def _ellipsoid(centre, axes, direction):
 
 
 def pose_from_video(a: StrokeAnalysis, height_m: float, crank_deg: float = 0.0,
-                    hand_half_width_m: float = 0.10) -> Pose3D:
+                    hand_half_width_m: float = 0.10, body: dict | None = None) -> Pose3D:
     """Turn the 2D side-view joints into a 3D pose at a given crank angle.
 
     crank_deg: 0 = visible foot forward with cranks level, 90 = visible foot at
@@ -108,11 +122,19 @@ def pose_from_video(a: StrokeAnalysis, height_m: float, crank_deg: float = 0.0,
     for side, frame, sgn in (("near", i, 1), ("far", j, -1)):
         for name, y in lateral.items():
             out[f"{side}_{name}"] = to3(J[name][frame], sgn * y)
-    arm = {"shoulder": SHOULDER_JOINT_W * height_m / 2, "elbow": hand_half_width_m, "wrist": hand_half_width_m * 0.8}
+    body = body or {}
+    if "hip_width" in body:      # joint centres sit roughly a quarter of the way in from the outside
+        hip_y = body["hip_width"] * 0.27
+        lateral.update(hip=hip_y, knee=hip_y * 1.1)
+        for side, frame, sgn in (("near", i, 1), ("far", j, -1)):
+            for name in ("hip", "knee"):
+                out[f"{side}_{name}"] = to3(J[name][frame], sgn * lateral[name])
+    sh_half = (body["shoulder_width"] / 2 - 0.045) if "shoulder_width" in body else SHOULDER_JOINT_W * height_m / 2
+    arm = {"shoulder": sh_half, "elbow": hand_half_width_m, "wrist": hand_half_width_m * 0.8}
     for side, sgn in (("near", 1), ("far", -1)):
         for name, y in arm.items():
             out[f"{side}_{name}"] = to3(np.nanmedian(J[name], axis=0), sgn * y)
-    return Pose3D(out, height_m)
+    return Pose3D(out, height_m, body)
 
 
 def _clean_union(parts: list[trimesh.Trimesh], tries: int = 6) -> trimesh.Trimesh:
@@ -144,23 +166,28 @@ def rider_mesh(p: Pose3D) -> trimesh.Trimesh:
     H = p.height_m
     J = p.joints
     parts = []
+    r_thigh, r_shank = p.size("r_thigh", R_THIGH), p.size("r_shank", R_SHANK)
+    r_uarm, r_farm = p.size("r_uarm", R_UARM), p.size("r_farm", R_FARM)
     for s in ("near", "far"):
         parts += [
-            _capsule(J[f"{s}_hip"], J[f"{s}_knee"], R_THIGH * H),
-            _capsule(J[f"{s}_knee"], J[f"{s}_ankle"], R_SHANK * H),
+            _capsule(J[f"{s}_hip"], J[f"{s}_knee"], r_thigh),
+            _capsule(J[f"{s}_knee"], J[f"{s}_ankle"], r_shank),
             _capsule(J[f"{s}_heel"], J[f"{s}_foot_index"], 0.022 * H),
             _capsule(J[f"{s}_ankle"], J[f"{s}_heel"], 0.022 * H),
-            _capsule(J[f"{s}_shoulder"], J[f"{s}_elbow"], R_UARM * H),
-            _capsule(J[f"{s}_elbow"], J[f"{s}_wrist"], R_FARM * H),
+            _capsule(J[f"{s}_shoulder"], J[f"{s}_elbow"], r_uarm),
+            _capsule(J[f"{s}_elbow"], J[f"{s}_wrist"], r_farm),
         ]
     hip_c = (J["near_hip"] + J["far_hip"]) / 2
     sh_c = (J["near_shoulder"] + J["far_shoulder"]) / 2
     axis = sh_c - hip_c
     L = np.linalg.norm(axis)
-    parts.append(_ellipsoid(hip_c + axis * 0.5, [L * 0.56, TORSO_HALF_WIDTH * H, TORSO_HALF_DEPTH * H],
+    parts.append(_ellipsoid(hip_c + axis * 0.5, [L * 0.56, p.size("torso_half_width", TORSO_HALF_WIDTH),
+                                                     p.size("torso_half_depth", TORSO_HALF_DEPTH)],
                             axis))
     # pelvis block linking the hips
-    parts.append(_capsule(J["near_hip"], J["far_hip"], R_THIGH * H * 1.25))
+    pelvis_r = max(r_thigh * 1.25, p.size("hip_half_width", 0) - abs(J["near_hip"][1]) + r_thigh * 0.3) \
+        if (p.body or {}).get("hip_width") else r_thigh * 1.25
+    parts.append(_capsule(J["near_hip"], J["far_hip"], pelvis_r))
     # neck and head, ahead of the shoulders along the torso line
     u = axis / L
     neck = sh_c + u * 0.05 * H
@@ -201,11 +228,11 @@ def bike_mesh(p: Pose3D) -> trimesh.Trimesh:
 
 
 def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float = 0.0,
-           hand_half_width_m: float = 0.10) -> dict[str, Path]:
+           hand_half_width_m: float = 0.10, body: dict | None = None) -> dict[str, Path]:
     """hand_half_width_m: half the arm-pad (aero) or hood (road) centre-to-centre width."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    pose = pose_from_video(a, height_m, crank_deg, hand_half_width_m)
+    pose = pose_from_video(a, height_m, crank_deg, hand_half_width_m, body)
     rider = rider_mesh(pose)
     rider_bike = _clean_union([rider, bike_mesh(pose)])
     paths = {"rider": out_dir / "rider.stl", "rider_bike": out_dir / "rider_bike.stl"}
@@ -214,7 +241,7 @@ def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float =
     (out_dir / "README.txt").write_text(f"""Perlustro preliminary CFD geometry
 Units: metres. x = direction of travel, y = rider's left, z = up.
 Ground plane at z = 0. Bottom bracket at x = 0, z = {BB_HEIGHT}.
-Rider height used for scaling: {height_m:.2f} m. Crank angle {crank_deg:.0f} deg
+Rider height used for scaling: {height_m:.2f} m. Tape measurements used: {", ".join(sorted(body)) if body else "none (height-based averages)"}. Crank angle {crank_deg:.0f} deg
 (0 = visible foot forward, cranks level; 90 = visible foot at the top).
 
 rider.stl       rider only, watertight, ASCII STL, {len(rider.faces)} faces

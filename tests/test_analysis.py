@@ -206,3 +206,13 @@ def test_cfd_export_is_watertight(tmp_path):
     for f in ("system/snappyHexMeshDict", "system/blockMeshDict", "0.orig/U", "Allrun",
               "constant/triSurface/rider.stl"):
         assert (case / f).exists(), f
+
+
+def test_tape_measurements_change_body_size():
+    from perlustro import cfd
+    track, _ = synthetic_track()
+    a = analysis.analyse(track, rules.measures(rules.load_rules()))
+    avg = cfd.projected_area(cfd.rider_mesh(cfd.pose_from_video(a, 1.8)))
+    big = cfd.projected_area(cfd.rider_mesh(cfd.pose_from_video(
+        a, 1.8, body={"chest_width": 0.42, "thigh_circ": 0.65, "upper_arm_circ": 0.38})))
+    assert big > avg * 1.05
