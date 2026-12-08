@@ -45,7 +45,9 @@ def main(argv=None) -> int:
     for s in r.scores:
         rng = (f"  (target {s.target[0]:g}-{s.target[1]:g}, OK {s.acceptable[0]:g}-{s.acceptable[1]:g})"
                if s.target else "")
-        print(f"  {s.label:<48} {s.value:6.1f}{s.unit} ±{a.spread.get(s.metric, 0):.1f}  "
+        sp = a.spread.get(s.metric)
+        pm = f" ±{sp:.1f}" if sp else "     "
+        print(f"  {s.label:<48} {s.value:6.1f}{s.unit}{pm}  "
               f"{STATUS_TEXT[s.status]}{rng}")
     if r.consistency:
         print(f"\nNote: {r.consistency}")

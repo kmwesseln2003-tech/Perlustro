@@ -58,8 +58,18 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
                              offsets=rules.load_offsets(model=pose_model))
     est = _aero(track, a, view, mode, profile or Profile())
     checks = quality.check(track, view, a.side if view == "side" else None, len(a.revolutions))
-    scores = rules.score(fit_rules, a.values)
-    recs = coach.recommend(scores)
+    values = dict(a.values)
+    hidden = []
+    if view == "front" and mode == "triathlon":
+        # In the aero position the forearms, bars and head hide the hips and
+        # shoulders from a head-on camera, so those points are guesses.
+        for k in ("hip_rock", "shoulder_rock"):
+            if k in values:
+                values[k] = float("nan")
+                hidden.append(k)
+    scores = rules.score(fit_rules, values)
+    recs = coach.recommend(scores, mode=mode)
+    wrong_view = any(not c.ok and c.name.startswith("Camera") for c in checks)
 
     out = Path(out_root) / f"{time.strftime('%Y-%m-%d_%H%M%S')}_{video.stem}"
     out.mkdir(parents=True, exist_ok=True)
@@ -77,7 +87,8 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
 
     result = RunResult(
         mode=mode, view=view, checks=checks, out_dir=out, analysis=a, scores=scores, recommendations=recs,
-        headline=coach.headline(recs), consistency=coach.consistency_note(a.spread),
+        headline=(coach.WRONG_VIEW if wrong_view else coach.headline(recs)),
+        consistency=coach.consistency_note(a.spread),
         times_s=(track.frame_indices / track.source_fps).tolist(),
         snapshots=snaps,
         aero=est,
@@ -90,7 +101,9 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         "created": time.strftime("%Y-%m-%d %H:%M"),
         "side": a.side, "revolutions": len(a.revolutions), "cadence_rpm": a.cadence_rpm,
         "headline": result.headline,
-        "recommendations": [{"area": r.area, "why": r.why, "action": r.action} for r in recs],
+        "recommendations": ([] if wrong_view else
+                            [{"area": r.area, "why": r.why, "action": r.action} for r in recs]),
+        "view_ok": not wrong_view, "hidden_in_view": hidden,
         "metrics": [{**asdict(s), "spread": a.spread.get(s.metric)} for s in scores],
         "aero": ({**asdict(est), "cda_mid": est.cda_mid} if est else None),
     }

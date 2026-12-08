@@ -34,7 +34,18 @@ class Recommendation:
     action: str | None   # None means this area looks fine
 
 
-def recommend(scores: list[Score], spread: dict[str, float] | None = None) -> list[Recommendation]:
+WRONG_VIEW = ("The camera doesn't look square to the bike, so the angles are distorted and no advice is given. "
+              "Re-film exactly side-on (or head-on for the front view); see How to film.")
+
+STRAIGHT_ARMS_ROAD = (
+    "Your elbows are already nearly straight, so reach isn't short: the closed shoulder angle comes from "
+    "sitting fairly upright with your hands low and close. Don't lengthen the stem. Ride the hoods with a "
+    "slight elbow bend (about 150–160°), and if that feels cramped, raise the hoods a little or rotate the "
+    "bars up slightly before changing stem length.")
+
+
+def recommend(scores: list[Score], spread: dict[str, float] | None = None,
+              mode: str | None = None) -> list[Recommendation]:
     by_key = {s.metric: s for s in scores}
     out = []
     for area, keys, why in PRIORITY:
@@ -44,7 +55,13 @@ def recommend(scores: list[Score], spread: dict[str, float] | None = None) -> li
         off = [s for s in found if s.status in ("too_low", "too_high")]
         edge = [s for s in found if s.status == "acceptable"]
         lead = off[0] if off else (edge[0] if edge else None)
-        out.append(Recommendation(area, why, found, lead.advice.strip() if lead and lead.advice else None))
+        action = lead.advice.strip() if lead and lead.advice else None
+        if area == "Reach" and mode == "road" and lead is not None and lead.metric == "shoulder_angle" \
+                and lead.status == "too_low":
+            elbow = by_key.get("elbow_angle")
+            if elbow is not None and elbow.value == elbow.value and elbow.value >= 160:
+                action = STRAIGHT_ARMS_ROAD
+        out.append(Recommendation(area, why, found, action))
     return out
 
 

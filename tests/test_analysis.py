@@ -283,3 +283,15 @@ def test_pdf_report(tmp_path):
         "aero": {"cda_mid": 0.26}}))
     pdf = report_pdf.build(d, profile.Profile(weight_kg=75))
     assert pdf.exists() and pdf.read_bytes()[:4] == b"%PDF"
+
+
+def test_road_reach_advice_respects_straight_elbows():
+    from perlustro import coach
+    from perlustro.rules import Score
+    sh = Score("shoulder_angle", "Shoulder", 75, "too_low", (85, 95), (80, 100), "medium", "Try a stem 10 mm longer.")
+    el = Score("elbow_angle", "Elbow", 165, "acceptable", (150, 165), (145, 172), "medium", "Bend the elbows.")
+    reach = [r for r in coach.recommend([sh, el], mode="road") if r.area == "Reach"][0]
+    assert "Don't lengthen the stem" in reach.action
+    bent = Score("elbow_angle", "Elbow", 150, "in_target", (150, 165), (145, 172), "medium", None)
+    reach = [r for r in coach.recommend([sh, bent], mode="road") if r.area == "Reach"][0]
+    assert "stem 10 mm longer" in reach.action
