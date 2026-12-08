@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -117,7 +118,7 @@ with st.sidebar:
     else:
         go = False
 
-tab_now, tab_history, tab_tips = st.tabs(["Analysis", "History", "How to film"])
+tab_now, tab_history, tab_cda, tab_tips = st.tabs(["Analysis", "History", "Measure real CdA", "How to film"])
 
 # ---------------------------------------------------------------- analysis
 with tab_now:
@@ -405,6 +406,105 @@ with tab_history:
         st.caption("Change one thing at a time, re-film, and compare.")
 
 # ---------------------------------------------------------------- tips
+# ---------------------------------------------------------------- calibrate from a ride
+with tab_cda:
+    from perlustro import calibrate, cfd_results as cr
+    from perlustro import bike as bike_mod
+    st.subheader("Measure your real CdA from a ride")
+    st.caption("Uses a ride recorded with a power meter. Perlustro rebuilds the road's hills from your power and "
+               "speed (the virtual elevation method). The CdA that makes those hills match the real ones is your "
+               "real drag area. Once saved, watts and speeds everywhere in the app use it.")
+    with st.expander("How to ride the test", expanded=False):
+        st.markdown("""
+- Use a **quiet road loop or out-and-back** of 1–3 km with no stop signs. Gentle hills are fine.
+- Pick a **calm day** (wind under about 10 km/h / 6 mph). Wind is the biggest source of error.
+- Ride **3–5 laps holding your aero position**, without braking. Vary your effort a little between laps.
+- A **speed sensor** on the wheel is better than GPS speed. A **barometric altimeter** (most bike computers have one) helps.
+- Record at 1-second intervals. Export the **.fit** file from your bike computer, Garmin Connect, Wahoo or Strava ("Export original").
+- To compare positions, ride the same loop in each position on the same day.
+""")
+    c1, c2 = st.columns([2, 1])
+    ride_file = c1.file_uploader("Ride file (.fit or .csv)", type=["fit", "csv"],
+                                 help="CSV columns: time (s), power (W), speed (m/s), optional altitude (m).")
+    demo = c2.toggle("Use a demo ride", value=False, help="A made-up hilly loop with a known CdA of 0.270 m².")
+    bike_w = bike_mod.load(OUTPUT / "bike.json").bike_weight_kg
+    default_mass = float((prof.weight_kg or 75.0) + bike_w + 1.0)
+    ride = None
+    try:
+        if ride_file is not None:
+            tmp = Path(tempfile.gettempdir()) / f"perlustro_ride_{ride_file.name}"
+            tmp.write_bytes(ride_file.getbuffer())
+            ride = calibrate.read_ride(tmp)
+        elif demo:
+            ride = calibrate.synthetic_ride(cda=0.27, crr=prof.crr, mass=default_mass,
+                                             rho=cr.air_density(prof.air_temp_c, 0.0))
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Couldn't read that file: {e}")
+    if ride is not None:
+        m1, m2, m3 = st.columns(3)
+        mass = m1.number_input("Rider + bike + kit (kg)", 40.0, 200.0, default_mass, 0.5,
+                               help=f"Your weight from Rider profile + bike ({bike_w:.1f} kg) + 1 kg for "
+                                    "shoes, helmet and bottles.")
+        m1.caption(f"= {mass * 2.20462:.0f} lb")
+        temp = m2.number_input("Air temperature on the ride (°C)", -10.0, 45.0, float(prof.air_temp_c), 1.0)
+        m2.caption(f"= {temp * 9 / 5 + 32:.0f} °F")
+        elev0 = float(np.nanmean(ride.altitude)) if ride.altitude is not None else float(prof.elevation_m)
+        elev = m3.number_input("Elevation of the road (m)", -100.0, 4000.0, round(max(elev0, 0.0), 0), 10.0)
+        rho = cr.air_density(temp, elev)
+        m3.caption(f"Air density {rho:.3f} kg/m³")
+        o1, o2 = st.columns(2)
+        crr_mode = o1.radio("Rolling resistance", [f"Use my tyres' Crr ({prof.crr})", "Solve for Crr too"],
+                            help="Solving for both needs a varied speed. Fixing Crr is steadier.")
+        has_alt = ride.altitude is not None
+        meth = o2.radio("Match against", (["Recorded elevation", "Loop returns to start"] if has_alt
+                                          else ["Loop returns to start"]),
+                        help="Loop: the section must start and finish at the same spot (whole laps).")
+        tmin, tmax = float(ride.t[0]) / 60, float(ride.t[-1]) / 60
+        rng = st.slider("Section to use (minutes into the ride): just the laps in your aero position",
+                        tmin, tmax, (tmin, tmax), 0.25)
+        try:
+            f = calibrate.fit(ride, mass, rho=rho, crr=None if crr_mode.startswith("Solve") else prof.crr,
+                              t_from=rng[0] * 60, t_to=rng[1] * 60,
+                              method="altitude" if meth.startswith("Recorded") else "loop")
+        except ValueError as e:
+            st.warning(str(e))
+            f = None
+        if f is not None:
+            r1, r2, r3, r4, r5 = st.columns(5)
+            r1.metric("Your CdA (m²)", f"{f.cda:.3f}")
+            r2.metric("Crr (solved)" if f.crr_fitted else "Crr (fixed)", f"{f.crr:.4f}")
+            r3.metric("Avg speed (km/h)", f"{f.mean_speed * 3.6:.1f}")
+            r4.metric("Avg speed (mph)", f"{f.mean_speed * 2.23694:.1f}")
+            r5.metric("Avg power (W)", f"{f.mean_power:.0f}")
+            if f.method == "altitude":
+                st.caption(f"Virtual and real elevation differ by {f.rmse_m:.2f} m on average (RMS). Under about "
+                           "1 m on a few-km loop is a good test.")
+            for w_ in f.warnings:
+                st.warning(w_)
+            df = pd.DataFrame({"minutes": f.t / 60, "Virtual elevation (m)": f.virtual_elev})
+            if f.real_elev is not None:
+                df["Recorded elevation (m)"] = f.real_elev
+            st.line_chart(df.set_index("minutes"), height=260,
+                          color=["#e4572e", "#1f77b4"][:len(df.columns) - 1])
+            st.caption("If the CdA is right, the two lines lie on top of each other. On a loop, each lap ends at "
+                       "the same height. If the virtual line drifts up lap after lap, the real CdA is higher; "
+                       "if it drifts down, lower.")
+            rows = []
+            for P in (150, 200, 250, 300):
+                v = cr.speed_for(P, f.cda, mass, rho, f.crr)
+                rows.append({"Power": f"{P} W", "km/h": round(v * 3.6, 1), "mph": round(v * 2.23694, 1),
+                             "40 km (24.9 mi)": cr.hms(40000 / v), "180 km (112 mi)": cr.hms(180000 / v)})
+            st.markdown("**Flat-road speed with this CdA**")
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+            save_crr = f.crr_fitted and st.checkbox(f"Also save Crr {f.crr:.4f} for my tyres", value=False)
+            if st.button("Use this CdA", type="primary", disabled=demo and ride_file is None):
+                import dataclasses
+                upd = dataclasses.replace(prof, field_cda=round(f.cda, 4),
+                                          **({"crr": round(f.crr, 4)} if save_crr else {}))
+                profile_mod.save(upd, PROFILE_PATH)
+                st.success(f"Saved. Watts and speeds now use your measured CdA of {f.cda:.3f} m². "
+                           "It's shown in Rider profile as 'CdA from a field test'.")
+
 with tab_tips:
     st.subheader("Recording guide")
     st.markdown("""
