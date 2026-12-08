@@ -17,7 +17,41 @@ import numpy as np
 
 PARTS = {"rider": "Rider", "frame": "Frame, bars, saddle", "wheel_front": "Front wheel", "wheel_rear": "Rear wheel"}
 G = 9.81
-CRR = 0.004        # good tyres on smooth tarmac
+MPH = 1 / 1.609344          # km/h -> mph
+KM_PER_MI = 1.609344
+CRR = 0.004        # good race tyres, latex tubes or tubeless, smooth tarmac
+DRIVETRAIN = 0.025  # clean chain: ~2.5% of pedal power lost before the wheel
+
+
+def air_density(temp_c: float = 20.0, elevation_m: float = 0.0) -> float:
+    """Dry air density (kg/m³) from temperature and elevation (standard pressure)."""
+    p = 101325 * (1 - 2.25577e-5 * elevation_m) ** 5.25588
+    return p / (287.05 * (temp_c + 273.15))
+
+
+def power_parts(v, cda, mass, rho=1.2, crr=CRR, drivetrain=DRIVETRAIN, spin_w_at_ref=0.0, v_ref=11.11):
+    """Power (W) the rider must put into the pedals to hold speed v (m/s) on flat road, no wind."""
+    aero = 0.5 * rho * cda * v**3
+    roll = crr * mass * G * v if mass else 0.0
+    spin = spin_w_at_ref * (v / v_ref) ** 3
+    wheel = aero + roll + spin
+    total = wheel / (1 - drivetrain)
+    return {"aero_W": aero, "rolling_W": roll, "spin_W": spin, "drivetrain_W": total - wheel, "total_W": total}
+
+
+def speed_for(power, cda, mass, rho=1.2, crr=CRR, drivetrain=DRIVETRAIN, spin_w_at_ref=0.0, v_ref=11.11):
+    """Flat-road speed (m/s) for a pedal power (W)."""
+    lo, hi = 0.1, 40.0
+    for _ in range(80):
+        v = (lo + hi) / 2
+        need = power_parts(v, cda, mass, rho, crr, drivetrain, spin_w_at_ref, v_ref)["total_W"]
+        lo, hi = (v, hi) if need < power else (lo, v)
+    return v
+
+
+def hms(seconds: float) -> str:
+    m = int(round(seconds / 60))
+    return f"{m // 60}:{m % 60:02d}"
 
 
 def read_dat(pattern):
@@ -42,19 +76,6 @@ def read_dat(pattern):
 def tail_stats(x, n=100):
     t = np.asarray(x)[-n:]
     return float(t.mean()), float(t.std()), len(t)
-
-
-def power_at(v, cda, rho=1.2, spin_w_at_ref=0.0, v_ref=11.11):
-    return 0.5 * rho * cda * v**3 + spin_w_at_ref * (v / v_ref) ** 3
-
-
-def speed_for(power, cda, mass, rho=1.2, spin_w_at_ref=0.0, v_ref=11.11):
-    lo, hi = 0.1, 40.0
-    for _ in range(80):
-        v = (lo + hi) / 2
-        need = power_at(v, cda, rho, spin_w_at_ref, v_ref) + CRR * mass * G * v
-        lo, hi = (v, hi) if need < power else (lo, v)
-    return v
 
 
 def summarise(case="."):
@@ -90,31 +111,45 @@ def summarise(case="."):
             spin += watts
     out["drag_N"] = cda * q
     out["drag_W"] = cda * q * U
-    out["power_table"] = [{"kmh": k, "aero_W": power_at(k / 3.6, cda, rho),
-                           "spin_W": spin * (k / 3.6 / U) ** 3} for k in (30, 35, 40, 45)]
-    out["watts_per_0.01_cda_at_40"] = 0.5 * rho * 0.01 * (40 / 3.6) ** 3
+    rho_ride = info.get("rho_ride", rho)
+    crr = info.get("crr", CRR)
+    dt = info.get("drivetrain", DRIVETRAIN)
+    mass = info.get("mass_kg")
+    out.update(rho_ride=rho_ride, crr=crr, drivetrain=dt, mass_kg=mass)
+    # Which CdA to use for watts and speeds: a field-tested CdA beats the model.
+    field = info.get("field_cda")
+    use = field or cda
+    out["cda_used"] = use
+    if field:
+        out["field_cda"] = field
+        out["field_factor"] = field / cda
+    out["power_table"] = []
+    for mph in (18, 20, 22, 24, 26, 28):
+        v = mph / MPH / 3.6
+        out["power_table"].append({"mph": mph, "kmh": mph / MPH,
+                                   **power_parts(v, use, mass, rho_ride, crr, dt, spin, U)})
+    out["watts_per_0.01_cda_at_40"] = 0.5 * rho_ride * 0.01 * (40 / 3.6) ** 3
     A = info.get("total_frontal_area")
     if A:
         out["frontal_area"] = A
         out["cd"] = cda / A
-    mass = info.get("mass_kg")
     if mass:
-        out["mass_kg"] = mass
         out["speeds"] = []
-        for P in (200, 250, 300):
-            v = speed_for(P, cda, mass, rho, spin, U)
-            out["speeds"].append({"watts": P, "kmh": v * 3.6, "min_40k": 40000 / v / 60,
-                                  "h_180k": 180000 / v / 3600})
+        for P in (150, 200, 250, 300):
+            v = speed_for(P, use, mass, rho_ride, crr, dt, spin, U)
+            out["speeds"].append({"watts": P, "kmh": v * 3.6, "mph": v * 3.6 * MPH,
+                                  "t_40k": hms(40000 / v), "t_90k": hms(90000 / v), "t_180k": hms(180000 / v)})
     return out, tot
 
 
 def write_summary(out, path_md, path_json):
     json.dump(out, open(path_json, "w"), indent=2)
-    L = [f"# Drag results at {out['speed_kmh']:.0f} km/h ({out['iterations']} iterations)", ""]
+    L = [f"# Drag results at {out['speed_kmh']:.0f} km/h / {out['speed_kmh'] * MPH:.1f} mph "
+         f"({out['iterations']} iterations)", ""]
     wob = out["cda_wobble"]
     L.append(f"**CdA {out['cda']:.3f} m²** (rider + bike, wheels spinning)  ")
-    L.append(f"Drag {out['drag_N']:.1f} N, about **{out['drag_W']:.0f} W** to push through the air at "
-             f"{out['speed_kmh']:.0f} km/h" + (f", plus {sum(out['spin_W'].values()):.1f} W to spin the wheels"
+    L.append(f"Drag {out['drag_N']:.1f} N ({out['drag_N'] * 0.224809:.1f} lbf), about **{out['drag_W']:.0f} W** "
+             f"of air drag alone at {out['speed_kmh']:.0f} km/h ({out['speed_kmh'] * MPH:.1f} mph)" + (f", plus {sum(out['spin_W'].values()):.1f} W to spin the wheels"
                                                  if out.get("spin_W") else "") + ".")
     if "cd" in out:
         L.append(f"Frontal area {out['frontal_area']:.3f} m², so Cd ≈ {out['cd']:.2f}.")
@@ -131,18 +166,33 @@ def write_summary(out, path_md, path_json):
     if out.get("spin_W"):
         L.append("Power to spin the wheels: " + ", ".join(
             f"{PARTS[k].lower()} {v:.1f} W" for k, v in out["spin_W"].items()) + ".")
-    L += ["", "## Watts at other speeds", "", "| Speed | Air drag | Wheel spin |", "|---|---|---|"]
+    L += ["", "## Power at the pedals to hold a speed (flat road, no wind)", ""]
+    basis = (f"your field-tested CdA {out['field_cda']:.3f} m²" if out.get("field_cda")
+             else f"the model's CdA {out['cda']:.3f} m²")
+    L.append(f"Using {basis}, air density {out['rho_ride']:.3f} kg/m³, rolling resistance Crr {out['crr']}"
+             + (f" on {out['mass_kg']:.0f} kg rider + bike" if out.get("mass_kg") else " (add your weight for this)")
+             + f", and {100 * out['drivetrain']:.1f}% drivetrain loss.")
+    L += ["", "| Speed | Air drag | Rolling | Wheel spin | Drivetrain | **Total** |", "|---|---|---|---|---|---|"]
     for r in out["power_table"]:
-        L.append(f"| {r['kmh']} km/h | {r['aero_W']:.0f} W | {r['spin_W']:.1f} W |")
+        L.append(f"| {r['mph']} mph ({r['kmh']:.1f} km/h) | {r['aero_W']:.0f} W | {r['rolling_W']:.0f} W | "
+                 f"{r['spin_W']:.0f} W | {r['drivetrain_W']:.0f} W | **{r['total_W']:.0f} W** |")
     L.append("")
-    L.append(f"Each 0.01 m² of CdA is worth about {out['watts_per_0.01_cda_at_40']:.1f} W at 40 km/h.")
+    L.append(f"Each 0.01 m² of CdA is worth about {out['watts_per_0.01_cda_at_40']:.1f} W at 40 km/h (24.9 mph).")
     if out.get("speeds"):
-        L += ["", f"## Speed on flat road ({out['mass_kg']:.0f} kg rider + bike, Crr {CRR})", "",
-              "| Power | Speed | 40 km | 180 km |", "|---|---|---|---|"]
+        L += ["", "## Speed and time on a flat course", "",
+              "| Power | Speed | 40 km (24.9 mi) | 90 km (56 mi) | 180 km (112 mi) |", "|---|---|---|---|---|"]
         for r in out["speeds"]:
-            h = r["h_180k"]
-            L.append(f"| {r['watts']} W | {r['kmh']:.1f} km/h | {r['min_40k']:.1f} min | "
-                     f"{int(h)}:{int(round((h % 1) * 60)):02d} h |")
+            L.append(f"| {r['watts']} W | {r['mph']:.1f} mph ({r['kmh']:.1f} km/h) | {r['t_40k']} | "
+                     f"{r['t_90k']} | {r['t_180k']} |")
+    if out.get("speeds") and not out.get("field_cda"):
+        alt = [(c, speed_for(200, c, out["mass_kg"], out["rho_ride"], out["crr"], out["drivetrain"]) * 3.6)
+               for c in (0.24, 0.27, 0.30)]
+        L += ["", "Real riders usually measure higher than this smooth model (0.24–0.30 m² on a road bike with "
+              "clip-ons). At 200 W that would be " + ", ".join(f"{k * MPH:.1f} mph at {c:.2f}" for c, k in alt)
+              + ". A field test pins down your real number."]
+    if out.get("field_factor"):
+        L += ["", f"Your field test is {out['field_factor']:.2f}× the model's CdA. Use that factor on other "
+              "positions you model the same way."]
     L += ["", "Rough body and coarse mesh: compare positions run the same way rather than",
           "trusting the absolute number."]
     open(path_md, "w").write("\n".join(L) + "\n")

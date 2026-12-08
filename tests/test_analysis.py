@@ -232,7 +232,9 @@ def test_cfd_results_summary(tmp_path):
                                            + rows + "\n")
     out, _ = cfd_results.summarise(str(tmp_path))
     assert abs(out["cda"] - 0.25) < 1e-9 and abs(out["parts"]["rider"] - 0.2) < 1e-9
-    assert 35 < out["speeds"][1]["kmh"] < 45      # 250 W at CdA 0.25
+    assert 35 < out["speeds"][2]["kmh"] < 45      # 250 W at CdA 0.25
+    row = out["power_table"][2]                   # 22 mph
+    assert row["total_W"] > row["aero_W"] + row["rolling_W"]
     text = cfd_results.write_summary(out, tmp_path / "s.md", tmp_path / "s.json")
     assert "CdA 0.250" in text
 

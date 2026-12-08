@@ -40,9 +40,10 @@ def _w(path: Path, cls: str, obj: str, body: str) -> None:
 
 
 def write_case(geometry_dir: Path, out_dir: Path, cores: int = 4, fine: bool = False,
-               iterations: int = 600, mass_kg: float | None = None) -> Path:
+               iterations: int = 600, mass_kg: float | None = None, ride: dict | None = None) -> Path:
     """geometry_dir: the folder cfd.export wrote (rider/frame/wheel STLs + parts.json).
-    mass_kg: rider + bike, for the speed-at-power numbers (optional)."""
+    mass_kg: rider + bike, for the speed-at-power numbers (optional).
+    ride: optional {"rho": air density on the ride, "crr": ..., "drivetrain": ..., "field_cda": ...}."""
     import json
     import sys
     import trimesh
@@ -444,7 +445,10 @@ runApplication reconstructPar -latestTime
 touch rider.foam
 tail -n 3 postProcessing/total/0/coefficient.dat
 """)
+    ride = ride or {}
     run_info = {"speed_ms": SPEED, "rho": 1.2, "omega": omega, "wheel_radius": R, "mass_kg": mass_kg,
+                "rho_ride": ride.get("rho", 1.2), "crr": ride.get("crr", 0.004),
+                "drivetrain": ride.get("drivetrain", 0.025), "field_cda": ride.get("field_cda"),
                 "rider_frontal_area": meta.get("rider_frontal_area"),
                 "total_frontal_area": meta.get("total_frontal_area"), "hubs": {k: v.tolist() for k, v in hubs.items()},
                 "planes": {n: {"point": list(p), "normal": list(nn)} for n, (p, nn) in planes.items()}}

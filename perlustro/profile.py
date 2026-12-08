@@ -22,6 +22,16 @@ class Profile:
     calf_circ_cm: float | None = None
     upper_arm_circ_cm: float | None = None   # relaxed, around the biceps
     forearm_circ_cm: float | None = None     # thickest part
+    # Ride conditions for watts and speeds
+    crr: float = 0.004                       # rolling resistance: 0.004 race tyres, 0.005 training, 0.006 rough
+    air_temp_c: float = 20.0
+    elevation_m: float = 0.0
+    field_cda: float | None = None           # CdA measured on the road (field test), m²
+
+    def ride(self) -> dict:
+        from .cfd_results import air_density
+        return {"rho": air_density(self.air_temp_c, self.elevation_m), "crr": self.crr,
+                "drivetrain": 0.025, "field_cda": self.field_cda}
 
     def body(self) -> dict:
         """Measurements in metres for the CFD body, only the ones given."""

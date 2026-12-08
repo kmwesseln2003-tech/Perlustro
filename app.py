@@ -64,7 +64,20 @@ with st.sidebar:
                 ("forearm_circ_cm", "Forearm, thickest part")]
         meas = {k: st.number_input(label, 0.0, 120.0, float(getattr(prof, k) or 0.0), 0.5, key=k) or None
                 for k, label in MEAS}
-        new = profile_mod.Profile(h, w, pw or None, hw or None, **meas)
+        st.markdown("**Ride conditions** (for watts and speeds)")
+        TYRES = {"Race tyres, smooth road (0.004)": 0.004, "Training tyres (0.005)": 0.005,
+                 "Rough chip-seal (0.006)": 0.006}
+        crr_label = st.selectbox("Tyres and road", list(TYRES),
+                                 index=list(TYRES.values()).index(prof.crr) if prof.crr in TYRES.values() else 0)
+        t1, t2 = st.columns(2)
+        temp = t1.number_input("Air temperature (°C)", -10.0, 45.0, float(prof.air_temp_c), 1.0)
+        elev = t2.number_input("Elevation (m)", 0.0, 3000.0, float(prof.elevation_m), 50.0)
+        fcda = st.number_input("CdA from a field test (m², 0 = unknown)", 0.0, 0.6, float(prof.field_cda or 0.0),
+                               0.001, format="%.3f",
+                               help="Measured on the road with a power meter (see How to film, 'Measure your real "
+                                    "CdA'). When set, watts and speeds use it instead of the estimate.")
+        new = profile_mod.Profile(h, w, pw or None, hw or None, **meas, crr=TYRES[crr_label], air_temp_c=temp,
+                                  elevation_m=elev, field_cda=fcda or None)
         if new != prof:
             profile_mod.save(new, PROFILE_PATH)
             prof = new
@@ -187,8 +200,13 @@ with tab_now:
             a1, a2, a3 = st.columns(3)
             a1.metric("Frontal area", f"{e.frontal_area_m2:.3f} m²")
             a2.metric("Estimated CdA", f"{e.cda_low:.2f}–{e.cda_high:.2f} m²")
-            watts = 0.5 * 1.2 * (40 / 3.6) ** 3 * e.cda_mid
-            a3.metric("Power to beat air drag at 40 km/h", f"≈{watts:.0f} W")
+            from perlustro.cfd_results import power_parts, MPH
+            rd = prof.ride()
+            use = prof.field_cda or e.cda_mid
+            pp = power_parts(40 / 3.6, use, (prof.weight_kg or 75) + 9, rd["rho"], rd["crr"], rd["drivetrain"])
+            a3.metric(f"Pedal power for 40 km/h ({40 * MPH:.1f} mph)", f"≈{pp['total_W']:.0f} W",
+                      help=f"Air {pp['aero_W']:.0f} W + rolling {pp['rolling_W']:.0f} W + drivetrain "
+                           f"{pp['drivetrain_W']:.0f} W" + (" (using your field-tested CdA)" if prof.field_cda else ""))
             st.caption(f"From the {e.method}. Rough numbers for comparing positions filmed the same way; "
                        "typical CdA is 0.23–0.26 for an aggressive TT position and 0.27–0.30 for a moderate one.")
             for n in e.notes:
@@ -266,7 +284,8 @@ with tab_now:
                                        helmet={"TT (long tail)": "tt", "Road": "road"}.get(helmet, "none"),
                                        aero_bars=r.mode == "triathlon")
                             mass = (prof.weight_kg + gnew.bike_weight_kg) if prof.weight_kg else None
-                            openfoam.write_case(d / "geometry", d / "openfoam_case", cores=cores, mass_kg=mass)
+                            openfoam.write_case(d / "geometry", d / "openfoam_case", cores=cores, mass_kg=mass,
+                                                ride=prof.ride())
                         zip_path = shutil.make_archive(str(r.out_dir / "perlustro_cfd"), "zip", root)
                     st.session_state.cfd_zip = zip_path
                 if st.session_state.get("cfd_zip"):
