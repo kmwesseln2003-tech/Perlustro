@@ -26,7 +26,7 @@ BADGE = {
 
 st.set_page_config(page_title="Perlustro bike fit", page_icon="🚴", layout="wide")
 st.title("Perlustro")
-st.caption("Triathlon bike fit from a side-view trainer video")
+st.caption("Triathlon and road bike fit from a side-view trainer video")
 
 
 def video_length(path: Path) -> float:
