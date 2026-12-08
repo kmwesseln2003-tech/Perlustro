@@ -37,6 +37,8 @@ class RunResult:
     aero: aero.AeroEstimate | None = None
     video: Path | None = None
     frame_indices: list | None = None
+    camera_angle_deg: float | None = None   # diagonal view: degrees away from side-on
+    widths_m: dict | None = None            # diagonal view: left-to-right joint widths, metres
 
 
 def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, side=None, rules_path=None,
@@ -51,13 +53,26 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         from . import pose_vitpose
         pose_vitpose.refine(video, track, progress=progress)
         pose_model = "vitpose"
+    diag = widths = None
     if view == "front":
         a = front.analyse_front(track, rules.measures(fit_rules))
+    elif view == "diagonal":
+        from . import cfd, diagonal
+        diag = diagonal.measure(track)
+        a = analysis.analyse(diagonal.to_side_view(track, diag), rules.measures(fit_rules), side=diag.near,
+                             offsets=rules.load_offsets(model=pose_model))
+        import numpy as np
+        J = a.joints
+        px = (np.nanmedian(np.linalg.norm(J["hip"] - J["knee"], axis=1))
+              + np.nanmedian(np.linalg.norm(J["knee"] - J["ankle"], axis=1)))
+        height = ((profile or Profile()).height_cm or 180) / 100
+        widths = diagonal.widths_m(diag, (cfd.THIGH + cfd.SHANK) * height / px)
     else:
         a = analysis.analyse(track, rules.measures(fit_rules), side=side,
                              offsets=rules.load_offsets(model=pose_model))
-    est = _aero(track, a, view, mode, profile or Profile())
-    checks = quality.check(track, view, a.side if view == "side" else None, len(a.revolutions))
+    est = _aero(track, a, "side" if view == "diagonal" else view, mode, profile or Profile())
+    checks = quality.check(track, view, a.side if view != "front" else None, len(a.revolutions),
+                           camera_angle_deg=diag.angle_deg if diag else None)
     values = dict(a.values)
     hidden = []
     if view == "front" and mode == "triathlon":
@@ -80,6 +95,13 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         snaps[name] = out / f"{name}.jpg"
         if view == "front":
             img = overlay.draw_front(frame, a, i)
+        elif diag is not None:     # draw on the diagonal picture, not the corrected side view
+            from dataclasses import replace as _replace
+            from . import diagonal
+            shown = _replace(a, joints={k: diagonal.to_image(v, k, diag) for k, v in a.joints.items()},
+                             crank_radius_px=a.crank_radius_px * diag.sin)
+            text = {joint: f"{SHORT[m]} {a.series[m][i]:.0f}" for joint, m in labels.items()}
+            img = overlay.draw(frame, shown, i, text)
         else:
             text = {joint: f"{SHORT[m]} {a.series[m][i]:.0f}" for joint, m in labels.items()}
             img = overlay.draw(frame, a, i, text)
@@ -94,6 +116,8 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         aero=est,
         video=video,
         frame_indices=list(map(int, track.frame_indices)),
+        camera_angle_deg=diag.angle_deg if diag else None,
+        widths_m=widths,
     )
     report = {
         "video": str(video), "mode": mode, "view": view, "pose_model": pose_model,
@@ -103,7 +127,7 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         "headline": result.headline,
         "recommendations": ([] if wrong_view else
                             [{"area": r.area, "why": r.why, "action": r.action} for r in recs]),
-        "view_ok": not wrong_view, "hidden_in_view": hidden,
+        "view_ok": not wrong_view, "camera_angle_deg": diag.angle_deg if diag else None, "widths_m": widths, "hidden_in_view": hidden,
         "metrics": [{**asdict(s), "spread": a.spread.get(s.metric)} for s in scores],
         "aero": ({**asdict(est), "cda_mid": est.cda_mid} if est else None),
     }

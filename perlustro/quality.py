@@ -34,8 +34,9 @@ def _edge_cut(track: PoseTrack, sides, margin=0.02) -> list[str]:
     return sorted(set(cut))
 
 
-def check(track: PoseTrack, view: str, side: str | None = None, revolutions: int | None = None) -> list[Check]:
-    """Return a list of pass/warn checks for `view` ("side" or "front")."""
+def check(track: PoseTrack, view: str, side: str | None = None, revolutions: int | None = None,
+          camera_angle_deg: float | None = None) -> list[Check]:
+    """Return a list of pass/warn checks for `view` ("side", "front" or "diagonal")."""
     out: list[Check] = []
 
     found = float(np.mean(track.detected)) if track.detected is not None else 1.0
@@ -43,7 +44,7 @@ def check(track: PoseTrack, view: str, side: str | None = None, revolutions: int
                      "Rider tracked in every frame." if found >= 0.9 else
                      f"Rider only found in {found:.0%} of frames. Check that you are fully in view and well lit."))
 
-    sides = [side] if (view == "side" and side) else ["left", "right"]
+    sides = [side] if (view in ("side", "diagonal") and side) else ["left", "right"]
     vis = float(np.nanmean([np.nanmean(track.visibility[s][j]) for s in sides for j in KEY_JOINTS]))
     out.append(Check("Joints clearly visible", vis >= 0.7,
                      "Joints are clearly visible." if vis >= 0.7 else
@@ -74,7 +75,16 @@ def check(track: PoseTrack, view: str, side: str | None = None, revolutions: int
     hp = np.nanmedian(np.abs(track.xy["left"]["hip"][:, 0] - track.xy["right"]["hip"][:, 0]))
     torso = np.nanmedian(np.linalg.norm(track.xy["left"]["shoulder"] - track.xy["left"]["hip"], axis=1))
     spread = float(max(sh, hp) / torso) if torso > 0 else np.nan
-    if view == "side":
+    if view == "diagonal":
+        ang = camera_angle_deg if camera_angle_deg is not None else float("nan")
+        ok = 25 <= ang <= 65
+        out.append(Check("Camera diagonal", ok,
+                         f"Camera is {ang:.0f}° round from side-on, good for a diagonal view." if ok else
+                         (f"Camera is only {ang:.0f}° from side-on: use Side view, or move it further round "
+                          "(about 45°, level with your hip)." if ang < 25 else
+                          f"Camera is {ang:.0f}° from side-on, nearly head-on: use Front view, or move it "
+                          "back towards the side (about 45°).")))
+    elif view == "side":
         ok = spread < 0.25
         out.append(Check("Camera side-on", ok, "Camera is square to the side of the bike." if ok else
                          "Camera looks angled. Put it exactly side-on, level with your hip, "

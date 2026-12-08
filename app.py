@@ -103,7 +103,10 @@ with st.sidebar:
         start = st.slider("Start (seconds)", 0.0, max(0.0, length - 3), min(5.0, max(0.0, length - 3)), 0.5)
         duration = st.slider("Seconds to analyse", 3.0, max(3.0, min(60.0, length - start)),
                              min(15.0, max(3.0, length - start)), 1.0)
-        view_label = st.radio("Camera view", ["Side", "Front"], horizontal=True)
+        view_label = st.radio("Camera view", ["Side", "Front", "Diagonal"], horizontal=True,
+                              help="Diagonal: camera about 45° round from the side, level with your hip. "
+                                   "It corrects the angles for the camera angle and measures your widths "
+                                   "(knees, hips, shoulders, elbows) for the CFD model.")
         view = view_label.lower()
         mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
         mode = "road" if mode_label.startswith("Road") else "triathlon"
@@ -174,7 +177,8 @@ with tab_now:
         c1, c2, c3 = st.columns(3)
         c1.metric("Pedal strokes analysed", len(a.revolutions))
         c2.metric("Cadence", f"{a.cadence_rpm:.0f} rpm" if a.cadence_rpm else "–")
-        c3.metric("Camera", f"Side ({a.side})" if r.view == "side" else "Front")
+        c3.metric("Camera", f"Side ({a.side})" if r.view == "side" else
+                  (f"Diagonal, {r.camera_angle_deg:.0f}°" if r.view == "diagonal" else "Front"))
         if r.consistency:
             st.info(r.consistency)
 
@@ -222,7 +226,15 @@ with tab_now:
         else:
             st.info("Add your weight in **Rider profile** to get an aero estimate, then analyse again.")
 
-        if r.view == "side":
+        if r.view == "diagonal" and r.widths_m:
+            with st.expander("Widths measured from this diagonal view", expanded=True):
+                names = {"shoulder": "Shoulders", "elbow": "Elbows", "wrist": "Wrists/hands", "hip": "Hip joints",
+                         "knee": "Knees (average over the stroke)", "ankle": "Ankles", "foot_index": "Toes"}
+                st.table(pd.DataFrame([{"Joint": names.get(k, k), "Centre to centre": f"{v * 100:.1f} cm "
+                                        f"({v / 0.0254:.1f} in)"} for k, v in r.widths_m.items() if k in names]))
+                st.caption(f"Camera measured at {r.camera_angle_deg:.0f}° from side-on. These widths replace "
+                           "the averages in the CFD model. Angles above are corrected back to a true side view.")
+        if r.view in ("side", "diagonal"):
             with st.expander("Export a 3D model for CFD (OpenFOAM)", expanded=bool(st.session_state.get("cfd_zip"))):
                 st.caption("Builds a rough rider + bike shape posed from this video, plus a ready-to-run "
                            "OpenFOAM case. Use it to compare positions, not for absolute drag.")
@@ -258,7 +270,22 @@ with tab_now:
                     )
                     if gnew != g0:
                         bike_mod.save(gnew, BIKE_PATH)
-                use_outline = st.checkbox("Measure body thickness from the video outline", value=True,
+                # Widths (knees, hips, shoulders, elbows): from this diagonal run, or a saved one
+                widths = r.widths_m
+                if not widths:
+                    diag_runs = [h for h in history(OUTPUT) if h.get("widths_m")]
+                    if diag_runs:
+                        pick_w = st.selectbox("Body widths from a diagonal video",
+                                              ["Averages for my height"] + [f"{h['created']}  {Path(h['video']).name}"
+                                                                            for h in diag_runs])
+                        if pick_w != "Averages for my height":
+                            widths = diag_runs[[f"{h['created']}  {Path(h['video']).name}" for h in diag_runs]
+                                               .index(pick_w)]["widths_m"]
+                    else:
+                        st.caption("Tip: analyse a diagonal video once to use your real knee, hip, shoulder and "
+                                   "elbow widths here.")
+                use_outline = st.checkbox("Measure body thickness from the video outline", value=r.view == "side",
+                                          disabled=r.view != "side",
                                           help="Tape measurements in Rider profile take priority over this.")
                 if st.button("Build CFD model", disabled=not angles):
                     from perlustro import cfd, openfoam
@@ -286,6 +313,7 @@ with tab_now:
                             else:
                                 half = (prof.hood_width_cm or 40) / 200
                             cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half, body, bike=gnew,
+                                       widths=widths,
                                        helmet={"TT (long tail)": "tt", "Road": "road"}.get(helmet, "none"),
                                        aero_bars=r.mode == "triathlon")
                             mass = (prof.weight_kg + gnew.bike_weight_kg) if prof.weight_kg else None
@@ -550,4 +578,10 @@ Perlustro checks every video for these and tells you what to fix.
 - Camera straight **in front of the bike**, lined up with the top tube, at knee-to-hip height.
 - Both knees, feet and hips must be clearly visible; move the bars' bottle or computer if they block.
 - Choose *Front* in the sidebar.
+
+**Diagonal view** (corrected angles plus your widths for the CFD model)
+- Camera about **45° round from the side**, towards the front of the bike, level with your hip,
+  3 m or more away so near and far sides look the same size. Keep the phone level, not tilted down.
+- Both knees, both elbows and both shoulders should be visible. The pedal circle must be in view.
+- Choose *Diagonal* in the sidebar. The app works out the camera angle itself from how your legs look through the stroke.
 """)
