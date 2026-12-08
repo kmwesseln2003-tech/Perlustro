@@ -319,7 +319,9 @@ cd "$(dirname "$0")" || exit 1
 IMAGE="${OPENFOAM_IMAGE:-opencfd/openfoam-default}"
 docker run --rm -it -v "$PWD":/case \\
   -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \\
-  "$IMAGE" bash -c 'cd /case && ./Allrun'
+  "$IMAGE" bash -c 'for f in /usr/lib/openfoam/openfoam*/etc/bashrc; do . "$f"; done; cd /case && ./Allrun'
+# The image has no Python, so summarise the drag area here on the Mac.
+command -v python3 >/dev/null && python3 cda.py
 """)
     (out / "Allclean").write_text("""#!/bin/sh
 cd "${0%/*}" || exit
@@ -365,11 +367,15 @@ which runs:
 ```
 docker run --rm -it -v "$PWD":/case \\
   -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \\
-  opencfd/openfoam-default bash -c 'cd /case && ./Allrun'
+  opencfd/openfoam-default \\
+  bash -c 'for f in /usr/lib/openfoam/openfoam*/etc/bashrc; do . "$f"; done; cd /case && ./Allrun'
+python3 cda.py
 ```
 
-(The image's entry point sets up OpenFOAM and starts in /root, hence the
-`cd`; it runs as root, hence the two MPI variables.)
+(The image starts in /root, hence the `cd`; it runs as root, hence the two
+MPI variables. Tested with opencfd/openfoam-default v2512: about 1.1 million
+cells, meshing about 1 minute on 4 cores. Run the full 600 iterations for a
+converged CdA; 30 iterations is only a smoke test.)
 
 Uses {cores} cores (change `system/decomposeParDict`). The default mesh is
 coarse (a few million cells, roughly 20-60 min on a laptop); `--fine` style
