@@ -24,15 +24,20 @@ Each is scored against the ranges in
 - Good, even light; fitted clothing.
 - Ride at race effort in the aero position for at least 20 seconds.
 
-## Running it (command line, for now)
+## Running it on your Mac
+
+Double-click **Start Perlustro.command** in Finder. The first time, it sets
+itself up (a few minutes); after that it opens Perlustro in your browser.
+Pick a video from the sidebar, choose the steady part, and press
+**Analyse my fit**. Results are saved in `output/` and listed under
+History so you can compare before and after a change.
+
+If macOS says the file can't be opened, right-click it and choose Open.
+
+## Command line
 
 ```
-python3 -m pip install -r requirements.txt
 python3 -m perlustro path/to/video.mov --start 5 --duration 15
 ```
 
-It prints the scorecard and saves `output/report.json` plus
-`bottom_of_stroke.jpg` and `top_of_stroke.jpg` with the skeleton drawn on.
 The pose model downloads once to `~/.perlustro/models`.
-
-A browser app with a double-click launcher for Mac is the next step.

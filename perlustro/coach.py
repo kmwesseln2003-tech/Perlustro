@@ -1,0 +1,64 @@
+"""Turn individual scores into a prioritised, coach-style set of recommendations.
+
+Fitters work from the ground up: saddle height first (it moves the hip and
+everything above it), then saddle/front-end for the hip angle, then the
+cockpit. Only change one thing at a time and re-test.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .rules import Score
+
+# (area, metrics that belong to it, why it comes in this order)
+PRIORITY = [
+    ("Saddle height", ["knee_extension_bdc", "knee_flexion_tdc"],
+     "Saddle height sets the leg and moves your hip, so fix it first."),
+    ("Hip angle and front-end height", ["hip_angle_fitter"],
+     "Once the saddle is right, the hip angle is your main power-versus-aero trade-off."),
+    ("Arm pad reach", ["shoulder_angle", "upper_arm_from_vertical"],
+     "The cockpit is adjusted last, around a settled saddle and hip."),
+]
+
+
+@dataclass
+class Recommendation:
+    area: str
+    why: str
+    findings: list[Score]
+    action: str | None   # None means this area looks fine
+
+
+def recommend(scores: list[Score], spread: dict[str, float] | None = None) -> list[Recommendation]:
+    by_key = {s.metric: s for s in scores}
+    out = []
+    for area, keys, why in PRIORITY:
+        found = [by_key[k] for k in keys if k in by_key]
+        if not found:
+            continue
+        off = [s for s in found if s.status in ("too_low", "too_high")]
+        edge = [s for s in found if s.status == "acceptable"]
+        lead = off[0] if off else (edge[0] if edge else None)
+        out.append(Recommendation(area, why, found, lead.advice.strip() if lead and lead.advice else None))
+    return out
+
+
+def headline(recs: list[Recommendation]) -> str:
+    """One sentence a coach would open with."""
+    todo = [r for r in recs if r.action and any(s.status in ("too_low", "too_high") for s in r.findings)]
+    if not todo:
+        near = [r for r in recs if r.action]
+        if near:
+            return f"Your position is within range. Small refinement possible: {near[0].area.lower()}."
+        return "Your position is within the target ranges. Nice work."
+    first = todo[0]
+    return f"Start with {first.area.lower()}: {first.action} Change one thing at a time and re-film."
+
+
+def consistency_note(spread: dict[str, float]) -> str | None:
+    knee = spread.get("knee_extension_bdc", 0.0)
+    if knee > 3.0:
+        return (f"Your bottom-of-stroke knee angle varies by about {knee:.0f}° from stroke to "
+                "stroke, which can mean hip rocking or a fading effort. Re-film steady, at race effort.")
+    return None

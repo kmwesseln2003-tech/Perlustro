@@ -42,7 +42,7 @@ def synthetic_track(revs=5, fps=30.0, rpm=90.0, forward=-1):
     far = {j: v + 5 for j, v in joints.items()}
     xy = {"left": joints, "right": far}
     vis = {"left": {j: np.full(n, 0.99) for j in joints}, "right": {j: np.full(n, 0.3) for j in joints}}
-    return PoseTrack(fps, 1080, 1920, np.arange(n), xy, vis), joints
+    return PoseTrack(fps, fps, 1080, 1920, np.arange(n), xy, vis), joints
 
 
 def test_angle_at_right_angle():

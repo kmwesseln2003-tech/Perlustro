@@ -1,0 +1,82 @@
+"""One full analysis: track, measure, score, coach, save. Used by the app and the CLI."""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import cv2
+
+from . import analysis, coach, overlay, pose, rules
+
+SNAPSHOTS = {
+    "bottom_of_stroke": ("bdc_frame", {"knee": "knee_extension_bdc", "hip": "hip_angle_fitter",
+                                        "shoulder": "shoulder_angle"}),
+    "top_of_stroke": ("tdc_frame", {"knee": "knee_flexion_tdc", "hip": "closed_hip_tdc"}),
+}
+SHORT = {"knee_extension_bdc": "knee", "knee_flexion_tdc": "knee", "hip_angle_fitter": "hip",
+         "closed_hip_tdc": "hip-closed", "shoulder_angle": "shoulder"}
+
+
+@dataclass
+class RunResult:
+    out_dir: Path
+    analysis: analysis.StrokeAnalysis
+    scores: list[rules.Score]
+    recommendations: list[coach.Recommendation]
+    headline: str
+    consistency: str | None
+    times_s: list[float]
+    snapshots: dict[str, Path]
+
+
+def run(video, *, start_s=0.0, duration_s=20.0, side=None, rules_path=None, model_path=None,
+        out_root="output", progress=None) -> RunResult:
+    video = Path(video)
+    fit_rules = rules.load_rules(rules_path)
+    track = pose.track_video(video, model_path=model_path, start_s=start_s,
+                             duration_s=duration_s, progress=progress)
+    a = analysis.analyse(track, rules.measures(fit_rules), side=side)
+    scores = rules.score(fit_rules, a.values)
+    recs = coach.recommend(scores)
+
+    out = Path(out_root) / f"{time.strftime('%Y-%m-%d_%H%M%S')}_{video.stem}"
+    out.mkdir(parents=True, exist_ok=True)
+    snaps = {}
+    for name, (attr, labels) in SNAPSHOTS.items():
+        i = getattr(a, attr)
+        text = {joint: f"{SHORT[m]} {a.series[m][i]:.0f}" for joint, m in labels.items()}
+        frame = overlay.read_frame(video, int(track.frame_indices[i]))
+        snaps[name] = out / f"{name}.jpg"
+        cv2.imwrite(str(snaps[name]), overlay.draw(frame, a, i, text))
+
+    result = RunResult(
+        out_dir=out, analysis=a, scores=scores, recommendations=recs,
+        headline=coach.headline(recs), consistency=coach.consistency_note(a.spread),
+        times_s=(track.frame_indices / track.source_fps).tolist(),
+        snapshots=snaps,
+    )
+    report = {
+        "video": str(video), "start_s": start_s, "duration_s": duration_s,
+        "created": time.strftime("%Y-%m-%d %H:%M"),
+        "side": a.side, "revolutions": len(a.revolutions), "cadence_rpm": a.cadence_rpm,
+        "headline": result.headline,
+        "metrics": [{**asdict(s), "spread": a.spread.get(s.metric)} for s in scores],
+    }
+    (out / "report.json").write_text(json.dumps(report, indent=2))
+    return result
+
+
+def history(out_root="output") -> list[dict]:
+    """All saved reports, newest first."""
+    reports = []
+    for p in sorted(Path(out_root).glob("*/report.json"), reverse=True):
+        try:
+            d = json.loads(p.read_text())
+            d["folder"] = str(p.parent)
+            reports.append(d)
+        except (OSError, json.JSONDecodeError):
+            continue
+    return reports

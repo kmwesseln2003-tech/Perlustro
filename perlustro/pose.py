@@ -28,6 +28,7 @@ class PoseTrack:
     """Joint positions for both body sides across the analysed frames."""
 
     fps: float              # frames per second of the analysed sequence (after stride)
+    source_fps: float       # frames per second of the original video
     width: int
     height: int
     frame_indices: np.ndarray            # (N,) index into the source video
@@ -119,6 +120,7 @@ def track_video(
         vis[side] = {j: data[:, k, 2] for j, k in joints.items()}
     return PoseTrack(
         fps=src_fps / stride,
+        source_fps=src_fps,
         width=width,
         height=height,
         frame_indices=np.array(idxs),
