@@ -25,9 +25,11 @@ if [ ! -x .venv/bin/python ]; then
   echo "First start: setting up Perlustro with $($PY --version). This takes a few minutes..."
   "$PY" -m venv .venv || exit 1
 fi
-if [ requirements.txt -nt .venv/.installed ] || [ ! -f .venv/.installed ]; then
+if [ requirements.txt -nt .venv/.installed ] || [ requirements-accurate.txt -nt .venv/.installed ] || [ ! -f .venv/.installed ]; then
+  echo "Installing updates (the first time this includes the high-accuracy model libraries, about 1 GB)..."
   .venv/bin/python -m pip install --upgrade pip >/dev/null
   .venv/bin/python -m pip install -r requirements.txt || { read -r -p "Setup failed. Press Return to close."; exit 1; }
+  .venv/bin/python -m pip install -r requirements-accurate.txt || echo "High-accuracy option could not be installed; the app still works without it."
   touch .venv/.installed
 fi
 

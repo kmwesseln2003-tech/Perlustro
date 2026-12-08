@@ -36,3 +36,22 @@ labels are a person's estimate of joint centres, not markers on bony
 landmarks. The best calibration is your own: measure your knee angle with a
 goniometer at the bottom of the stroke and set
 `offset = your measurement − Perlustro's reading`.
+
+## Which pose model? (bias-corrected scatter, same 480 frames)
+
+Bias is the average offset from the labels (correctable with calibration).
+Scatter is the standard deviation left after removing that bias, which is
+what calibration can't fix. Computed from the thesis' saved predictions with
+`/tmp`-only scripts; numbers in degrees, included angles.
+
+| Model | Knee bias / scatter | Hip bias / scatter | Elbow scatter | Speed (thesis GPU) |
+|---|---|---|---|---|
+| MediaPipe Heavy (default) | +6.7 / 13.1 | +4.0 / 15.9 | 18.3 | 76 ms/frame |
+| ViTPose+ Base (COCO) | +9.6 / 3.6 | +6.5 / 3.8 | 4.9 | — |
+| ViTPose+ Large (MPII) | +6.8 / 4.0 | +3.0 / 4.0 | 5.2 | 1.4 s/frame |
+| HRNet-W32 384 | +9.4 / 3.9 | +7.0 / 4.5 | 6.6 | — |
+
+MediaPipe's large scatter is mostly occasional bad frames; Perlustro smooths
+over time and takes the median of many pedal strokes, which removes much of
+it. ViTPose+ Base is available as the **High accuracy** option
+(`requirements-accurate.txt`), with its own knee calibration of −7°.

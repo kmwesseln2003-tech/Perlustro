@@ -23,6 +23,7 @@ def main(argv=None) -> int:
     p.add_argument("--mode", choices=["triathlon", "road"], default="triathlon",
                    help="position to judge: triathlon aero or road on the hoods")
     p.add_argument("--view", choices=["side", "front"], default="side", help="camera position")
+    p.add_argument("--accurate", action="store_true", help="use ViTPose+ for the main joints (slower)")
     p.add_argument("--start", type=float, default=0.0, help="seconds into the video to start")
     p.add_argument("--duration", type=float, default=20.0, help="seconds to analyse (0 = all)")
     p.add_argument("--side", choices=["left", "right"], help="force the body side facing the camera")
@@ -32,7 +33,7 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     print(f"Tracking joints in {args.video} ...")
-    r = run(args.video, mode=args.mode, view=args.view, start_s=args.start, duration_s=args.duration or None, side=args.side,
+    r = run(args.video, mode=args.mode, view=args.view, accurate=args.accurate, start_s=args.start, duration_s=args.duration or None, side=args.side,
             rules_path=args.rules, model_path=args.model, out_root=args.out)
     a = r.analysis
     print(f"\nSide facing camera: {a.side}.  Revolutions analysed: {len(a.revolutions)}."

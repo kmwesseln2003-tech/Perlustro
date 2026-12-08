@@ -183,6 +183,7 @@ def test_calibration_offset_shifts_knee_only():
     assert cal["knee_extension_bdc"] == pytest.approx(raw["knee_extension_bdc"] - 5, abs=1e-6)
     assert cal["hip_angle_fitter"] == pytest.approx(raw["hip_angle_fitter"], abs=1e-6)
     assert rules.load_offsets()["knee"] == -5.0
+    assert rules.load_offsets(model="vitpose")["knee"] == -7.0
 
 
 def test_aero_side_estimate_in_plausible_range():

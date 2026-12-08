@@ -82,6 +82,12 @@ with st.sidebar:
         mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
         mode = "road" if mode_label.startswith("Road") else "triathlon"
         side = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True) if view == "side" else "Auto"
+        from perlustro import pose_vitpose
+        acc_ok = pose_vitpose.available()
+        accurate = st.toggle("High accuracy (ViTPose+)", value=False, disabled=not acc_ok,
+                             help="About 3x more precise joints, but several times slower. "
+                                  + ("First use downloads about 400 MB." if acc_ok else
+                                     "Not installed: run  pip install -r requirements-accurate.txt  in .venv."))
         go = st.button("Analyse my fit", type="primary", use_container_width=True)
     else:
         go = False
@@ -102,7 +108,7 @@ with tab_now:
         try:
             st.session_state.result = run(
                 video, mode=mode, view=view, start_s=start, duration_s=duration, side=None if side == "Auto" else side,
-                out_root=OUTPUT, profile=prof, progress=lambda f: bar.progress(min(f, 1.0), text="Tracking your joints…"),
+                out_root=OUTPUT, profile=prof, accurate=accurate, progress=lambda f: bar.progress(min(f, 1.0), text="Tracking your joints…"),
             )
         except Exception as e:  # show any problem in plain words
             bar.empty()

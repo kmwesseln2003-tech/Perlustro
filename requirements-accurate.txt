@@ -1,0 +1,4 @@
+# Optional: high-accuracy pose model (ViTPose+). Large download (PyTorch + model).
+torch>=2.2
+transformers>=4.49
+pillow>=10.0

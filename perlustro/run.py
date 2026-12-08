@@ -38,15 +38,22 @@ class RunResult:
 
 
 def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, side=None, rules_path=None,
-        model_path=None, out_root="output", progress=None, profile: Profile | None = None) -> RunResult:
+        model_path=None, out_root="output", progress=None, profile: Profile | None = None,
+        accurate: bool = False) -> RunResult:
     video = Path(video)
     fit_rules = rules.load_rules(rules_path, "front" if view == "front" else mode)
     track = pose.track_video(video, model_path=model_path, start_s=start_s,
                              duration_s=duration_s, progress=progress, segmentation=(view == "front"))
+    pose_model = "mediapipe"
+    if accurate:
+        from . import pose_vitpose
+        pose_vitpose.refine(video, track, progress=progress)
+        pose_model = "vitpose"
     if view == "front":
         a = front.analyse_front(track, rules.measures(fit_rules))
     else:
-        a = analysis.analyse(track, rules.measures(fit_rules), side=side, offsets=rules.load_offsets())
+        a = analysis.analyse(track, rules.measures(fit_rules), side=side,
+                             offsets=rules.load_offsets(model=pose_model))
     est = _aero(track, a, view, mode, profile or Profile())
     checks = quality.check(track, view, a.side if view == "side" else None, len(a.revolutions))
     scores = rules.score(fit_rules, a.values)
@@ -74,7 +81,7 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         aero=est,
     )
     report = {
-        "video": str(video), "mode": mode, "view": view,
+        "video": str(video), "mode": mode, "view": view, "pose_model": pose_model,
         "checks": [asdict(c) for c in checks], "start_s": start_s, "duration_s": duration_s,
         "created": time.strftime("%Y-%m-%d %H:%M"),
         "side": a.side, "revolutions": len(a.revolutions), "cadence_rpm": a.cadence_rpm,

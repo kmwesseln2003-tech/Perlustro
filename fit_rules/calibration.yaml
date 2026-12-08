@@ -1,17 +1,22 @@
-# Corrections added to measured angles (degrees) before scoring.
+# Corrections added to measured angles (degrees) before scoring, per pose model.
 #
-# Default knee offset comes from a cross-check against 480 hand-labelled
-# frames from 20 home-trainer videos (vellamatthew/bike-fit thesis dataset):
-# MediaPipe Pose Heavy read the knee more open than the labelled joint
-# centres in 19 of 20 videos, by a median of about 7 deg overall and 4-7 deg
-# near the bottom of the stroke. A separate study comparing MediaPipe with
-# reflective markers on cyclists found knee and hip errors of about 3-6 deg.
+# From a cross-check against 480 hand-labelled frames from 20 home-trainer
+# videos (vellamatthew/bike-fit thesis dataset, see docs/validation.md): every
+# pose model read the knee more open than the labels. We correct about three
+# quarters of the measured knee bias (MediaPipe Heavy +6.7 deg, ViTPose+ Base
+# +9.6 deg). Hip, elbow and shoulder are left uncorrected.
 #
 # Replace these with your own numbers once you have measured your knee angle
 # with a goniometer: offset = your measured angle - Perlustro's reading.
 
-offsets:
-  knee: -5.0       # applies to knee_extension_bdc and knee_flexion_tdc
-  hip: 0.0         # hip angles (bias found was small and inconsistent)
+mediapipe:
+  knee: -5.0
+  hip: 0.0
+  elbow: 0.0
+  shoulder: 0.0
+
+vitpose:
+  knee: -7.0
+  hip: 0.0
   elbow: 0.0
   shoulder: 0.0

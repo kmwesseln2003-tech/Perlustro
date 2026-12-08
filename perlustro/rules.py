@@ -35,12 +35,14 @@ def load_rules(path: str | Path | None = None, mode: str | None = None) -> dict:
         return yaml.safe_load(f)
 
 
-def load_offsets(path: str | Path | None = None) -> dict[str, float]:
+def load_offsets(path: str | Path | None = None, model: str = "mediapipe") -> dict[str, float]:
     p = Path(path) if path else RULES_DIR / "calibration.yaml"
     if not p.exists():
         return {}
     with open(p) as f:
-        return {k: float(v) for k, v in (yaml.safe_load(f) or {}).get("offsets", {}).items()}
+        data = yaml.safe_load(f) or {}
+    section = data.get(model) or data.get("offsets") or {}
+    return {k: float(v) for k, v in section.items()}
 
 
 def measures(rules: dict) -> dict[str, str]:
