@@ -40,6 +40,55 @@ def video_length(path: Path) -> float:
     return n / fps
 
 
+SNAP_W = 380   # px: snapshots and before/after pictures (portrait phone videos are tall)
+
+
+def combined_summary(results, mode_of: str) -> None:
+    """One summary across several videos of the same position: fit angles from the
+    side view, knee tracking from the front, widths from the diagonal."""
+    from perlustro import coach as coach_mod
+    st.subheader("Combined summary")
+    ok = [x for x in results if not any(not c.ok and c.name.startswith("Camera") for c in x.checks)]
+    rows = [{"Video": x.video.name if x.video else "?", "View": x.view.title(),
+             "Camera check": "OK" if x in ok else "angled", "Used for": {
+                 "side": "fit angles and coaching", "front": "knee tracking, hip rock",
+                 "diagonal": "body widths for CFD"}[x.view]} for x in results]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    order = {area: i for i, (area, _, _) in enumerate(coach_mod.PRIORITY)}
+    recs = [(order.get(rec.area, 99), rec, x) for x in ok if x.view in ("side", "front")
+            for rec in x.recommendations if rec.action]
+    recs.sort(key=lambda t: t[0])
+    seen = set()
+    shown = 0
+    for _, rec, x in recs:
+        if rec.area in seen:
+            continue
+        seen.add(rec.area)
+        shown += 1
+        with st.container(border=True):
+            st.markdown(f"**{shown}. {rec.area}** ({x.view} view)")
+            st.write(rec.action)
+        if shown == 4:
+            break
+    if not shown:
+        st.success("Every view is within range. Nice work.")
+    side = next((x for x in ok if x.view == "side"), None)
+    cols = st.columns(3)
+    if side:
+        v = {s.metric: s for s in side.scores}
+        for c, k in zip(cols, ("knee_extension_bdc", "hip_angle_fitter" if mode_of == "triathlon" else "torso_angle",
+                               "shoulder_angle")):
+            if k in v and v[k].value == v[k].value:
+                c.metric(v[k].label, f"{v[k].value:.0f}{v[k].unit}", help="From the side view")
+    diag = next((x for x in results if x.widths_m), None)
+    if diag:
+        w = diag.widths_m
+        st.caption("Widths from the diagonal view: " + ", ".join(
+            f"{k.replace('_', ' ')} {v * 100:.0f} cm" for k, v in w.items()
+            if k in ("shoulder", "elbow", "hip", "knee")) + ". These go into the CFD model.")
+    st.divider()
+
+
 PROFILE_PATH = OUTPUT / "profile.json"
 prof = profile_mod.load(PROFILE_PATH)
 
@@ -83,41 +132,52 @@ with st.sidebar:
             profile_mod.save(new, PROFILE_PATH)
             prof = new
 
-    st.header("1. Choose a video")
+    st.header("1. Choose videos")
     default_folder = next((f for f in DEFAULT_FOLDERS if f.is_dir()), Path.home())
     folder = Path(st.text_input("Folder on this Mac", str(default_folder))).expanduser()
     files = sorted(p for p in folder.glob("*") if p.suffix.lower() in VIDEO_EXT) if folder.is_dir() else []
-    picked = st.selectbox("Video", files, format_func=lambda p: p.name, index=0 if files else None,
-                          placeholder="No videos in that folder")
+    chosen = st.multiselect("Videos: one, or several views of the same position", files, default=files[:1],
+                            format_func=lambda p: p.name, placeholder="No videos in that folder")
     upload = st.file_uploader("…or drop a video here", type=[e[1:] for e in VIDEO_EXT])
     if upload is not None:
         tmp = Path(tempfile.gettempdir()) / f"perlustro_{upload.name}"
         if not tmp.exists() or tmp.stat().st_size != upload.size:
             tmp.write_bytes(upload.getbuffer())
-        picked = tmp
+        chosen = list(chosen) + [tmp]
+    videos = [Path(p) for p in chosen]
+    video = videos[0] if videos else None
 
-    video = Path(picked) if picked else None
-    if video:
-        length = video_length(video)
-        st.header("2. Pick the steady part")
-        start = st.slider("Start (seconds)", 0.0, max(0.0, length - 3), min(5.0, max(0.0, length - 3)), 0.5)
-        duration = st.slider("Seconds to analyse", 3.0, max(3.0, min(60.0, length - start)),
-                             min(15.0, max(3.0, length - start)), 1.0)
-        view_label = st.radio("Camera view", ["Side", "Front", "Diagonal"], horizontal=True,
-                              help="Diagonal: camera about 45° round from the side, level with your hip. "
-                                   "It corrects the angles for the camera angle and measures your widths "
-                                   "(knees, hips, shoulders, elbows) for the CFD model.")
-        view = view_label.lower()
-        mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
+    jobs = []
+    if videos:
+        mode_label = st.radio("Position in these videos", ["Triathlon (aero bars)", "Road (hands on hoods)"])
         mode = "road" if mode_label.startswith("Road") else "triathlon"
-        side = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True) if view == "side" else "Auto"
         from perlustro import pose_vitpose
         acc_ok = pose_vitpose.available()
-        accurate = st.toggle("High accuracy (ViTPose+)", value=acc_ok and view == "diagonal", disabled=not acc_ok,
-                             help="About 3x more precise joints, but several times slower. "
+        accurate = st.toggle("High accuracy (ViTPose+)", value=False, disabled=not acc_ok,
+                             help="About 3x more precise joints, but several times slower. Diagonal views always "
+                                  "use it when installed. "
                                   + ("First use downloads about 400 MB." if acc_ok else
                                      "Not installed: run  pip install -r requirements-accurate.txt  in .venv."))
-        go = st.button("Analyse my fit", type="primary", use_container_width=True)
+        st.header("2. Camera view and steady part")
+        for v in videos:
+            with st.expander(v.name, expanded=len(videos) == 1):
+                length = video_length(v)
+                low = v.stem.lower()
+                guess = 2 if "diag" in low else (1 if ("head" in low or "front" in low) else 0)
+                vl = st.radio("Camera view", ["Side", "Front", "Diagonal"], index=guess, horizontal=True,
+                              key=f"view_{v.name}",
+                              help="Diagonal: camera about 45° round from the side, level with your hip. "
+                                   "It measures your widths (knees, hips, shoulders, elbows) for the CFD model.")
+                st_ = st.slider("Start (seconds)", 0.0, max(0.0, length - 3), min(3.0, max(0.0, length - 3)), 0.5,
+                                key=f"start_{v.name}")
+                du = st.slider("Seconds to analyse", 3.0, max(3.0, min(60.0, length - st_)),
+                               min(15.0, max(3.0, length - st_)), 1.0, key=f"dur_{v.name}")
+                sd = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True,
+                              key=f"side_{v.name}") if vl == "Side" else "Auto"
+                jobs.append(dict(video=v, view=vl.lower(), start=st_, duration=du, side=None if sd == "Auto" else sd,
+                                 accurate=accurate or (vl == "Diagonal" and acc_ok)))
+        go = st.button("Analyse my fit" + (f" ({len(videos)} videos)" if len(videos) > 1 else ""), type="primary",
+                       use_container_width=True)
     else:
         go = False
 
@@ -125,26 +185,43 @@ tab_now, tab_history, tab_cda, tab_tips = st.tabs(["Analysis", "History", "Measu
 
 # ---------------------------------------------------------------- analysis
 with tab_now:
-    if video and not go and "result" not in st.session_state:
-        st.video(str(video), start_time=int(start))
-        st.info("Pick the part of the video where you are steady in the aero position, then press **Analyse my fit**.")
-    if not video:
-        st.info("Choose a video in the sidebar to begin.")
+    if videos and not go and "result" not in st.session_state:
+        pv = st.columns(min(len(videos), 3) if len(videos) > 1 else [1, 2])
+        for c, j in zip(pv, jobs[:3]):
+            c.video(str(j["video"]), start_time=int(j["start"]))
+            c.caption(f"{j['video'].name}: {j['view']} view")
+        st.info("Pick the steady part of each video in the sidebar, then press **Analyse my fit**.")
+    if not videos:
+        st.info("Choose one or more videos in the sidebar to begin.")
 
     if go:
         st.session_state.pop("cfd_zip", None)
         st.session_state.pop("pdf", None)
-        bar = st.progress(0.0, text="Tracking your joints…")
-        try:
-            st.session_state.result = run(
-                video, mode=mode, view=view, start_s=start, duration_s=duration, side=None if side == "Auto" else side,
-                out_root=OUTPUT, profile=prof, accurate=accurate, progress=lambda f: bar.progress(min(f, 1.0), text="Tracking your joints…"),
-            )
-        except Exception as e:  # show any problem in plain words
+        results = []
+        for n, j in enumerate(jobs, 1):
+            label = f"Video {n} of {len(jobs)} ({j['video'].name}): tracking joints…" if len(jobs) > 1 \
+                else "Tracking your joints…"
+            bar = st.progress(0.0, text=label)
+            try:
+                results.append(run(
+                    j["video"], mode=mode, view=j["view"], start_s=j["start"], duration_s=j["duration"],
+                    side=j["side"], out_root=OUTPUT, profile=prof, accurate=j["accurate"],
+                    progress=lambda f, bar=bar, label=label: bar.progress(min(f, 1.0), text=label)))
+            except Exception as e:  # show any problem in plain words
+                st.error(f"Could not analyse {j['video'].name}: {e}")
             bar.empty()
-            st.error(f"Could not analyse this video: {e}")
+        if not results:
             st.stop()
-        bar.empty()
+        st.session_state.results = results
+        st.session_state.result = results[0]
+
+    results = st.session_state.get("results") or ([st.session_state.result] if "result" in st.session_state else [])
+    if len(results) > 1:
+        combined_summary(results, mode_of=results[0].mode)
+        names = [f"{x.video.name if x.video else '?'} ({x.view})" for x in results]
+        k = st.radio("Details for", range(len(results)), format_func=lambda i: names[i], horizontal=True)
+        st.session_state.result = results[k]
+    session_widths = next((x.widths_m for x in results if x.widths_m), None)
 
     r = st.session_state.get("result")
     show = False
@@ -273,7 +350,9 @@ with tab_now:
                     if gnew != g0:
                         bike_mod.save(gnew, BIKE_PATH)
                 # Widths (knees, hips, shoulders, elbows): from this diagonal run, or a saved one
-                widths = r.widths_m
+                widths = r.widths_m or session_widths
+                if widths and not r.widths_m:
+                    st.caption("Using the body widths measured from the diagonal video in this analysis.")
                 if not widths:
                     diag_runs = [h for h in history(OUTPUT) if h.get("widths_m")]
                     if diag_runs:
@@ -366,8 +445,8 @@ with tab_now:
 
         st.subheader("Your position")
         i1, i2 = st.columns(2)
-        i1.image(str(r.snapshots["bottom_of_stroke"]), caption="Bottom of the stroke", use_container_width=True)
-        i2.image(str(r.snapshots["top_of_stroke"]), caption="Top of the stroke", use_container_width=True)
+        i1.image(str(r.snapshots["bottom_of_stroke"]), caption="Bottom of the stroke", width=SNAP_W)
+        i2.image(str(r.snapshots["top_of_stroke"]), caption="Top of the stroke", width=SNAP_W)
 
         st.subheader("Angles through the pedal stroke")
         if r.view == "front":
@@ -440,8 +519,8 @@ with tab_history:
                 p1, p2 = Path(before["folder"]) / f"{name}.jpg", Path(after["folder"]) / f"{name}.jpg"
                 if p1.exists() and p2.exists():
                     i1, i2 = st.columns(2)
-                    i1.image(str(p1), caption=f"Before: {cap.lower()}", use_container_width=True)
-                    i2.image(str(p2), caption=f"After: {cap.lower()}", use_container_width=True)
+                    i1.image(str(p1), caption=f"Before: {cap.lower()}", width=SNAP_W)
+                    i2.image(str(p2), caption=f"After: {cap.lower()}", width=SNAP_W)
 
         st.subheader("All analyses")
         rows = []
