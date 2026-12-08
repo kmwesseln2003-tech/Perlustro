@@ -130,6 +130,7 @@ with tab_now:
 
     if go:
         st.session_state.pop("cfd_zip", None)
+        st.session_state.pop("pdf", None)
         bar = st.progress(0.0, text="Tracking your joints…")
         try:
             st.session_state.result = run(
@@ -313,6 +314,22 @@ with tab_now:
                         cols = st.columns(2)
                         for c, pname in zip(cols, pics[i:i + 2]):
                             c.image(str(res / f"{pname}.png"), use_container_width=True)
+
+        sweeps = sorted((OUTPUT / "sweeps").glob("*/sweep_summary.md"), reverse=True)
+        if sweeps:
+            with st.expander("CFD sweep results (position changes, pedal stroke, mesh, crosswind)"):
+                pick = st.selectbox("Sweep", sweeps, format_func=lambda p: p.parent.name)
+                st.markdown(pick.read_text().split("\n", 2)[2])
+                if (pick.parent / "sweep_chart.png").exists():
+                    st.image(str(pick.parent / "sweep_chart.png"), use_container_width=True)
+        else:
+            pick = None
+        if st.button("Make a one-page PDF report"):
+            from perlustro import report_pdf
+            st.session_state.pdf = str(report_pdf.build(r.out_dir, prof, sweep_dir=pick.parent if pick else None))
+        if st.session_state.get("pdf") and Path(st.session_state.pdf).exists():
+            pdf = Path(st.session_state.pdf)
+            st.download_button("Download the PDF report", pdf.read_bytes(), file_name=pdf.name, mime="application/pdf")
 
         st.subheader("Your position")
         i1, i2 = st.columns(2)

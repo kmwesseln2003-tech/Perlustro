@@ -39,6 +39,7 @@ class Pose3D:
     joints: dict[str, np.ndarray]   # name -> (3,) metres
     height_m: float
     body: dict | None = None        # tape measurements in metres (see profile.Profile.body)
+    head_offset: np.ndarray | None = None   # move the head (metres), e.g. tucked lower
 
     def size(self, key: str, default_ratio: float) -> float:
         """A body size in metres: measured if available, else ratio × height."""
@@ -211,6 +212,8 @@ def rider_mesh(p: Pose3D, helmet: str = "road") -> trimesh.Trimesh:
     u = axis / L
     neck = sh_c + u * 0.05 * H
     head = sh_c + u * 0.11 * H + np.array([0, 0, 0.01 * H])
+    if p.head_offset is not None:
+        head = head + np.asarray(p.head_offset, float)
     parts.append(_capsule(sh_c, neck, R_NECK * H))
     rh = R_HEAD * H
     parts.append(creation.icosphere(subdivisions=3, radius=rh).apply_translation(head))
@@ -228,7 +231,7 @@ def rider_mesh(p: Pose3D, helmet: str = "road") -> trimesh.Trimesh:
 
 def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float = 0.0,
            hand_half_width_m: float = 0.10, body: dict | None = None, bike=None,
-           helmet: str = "road", aero_bars: bool = True) -> dict[str, Path]:
+           helmet: str = "road", aero_bars: bool = True, adjust=None) -> dict[str, Path]:
     """Write the rider, frame and each wheel as separate STLs (so the CFD can
     split drag by part and spin the wheels) plus a combined file for viewing.
 
@@ -241,6 +244,8 @@ def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float =
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     pose = pose_from_video(a, height_m, crank_deg, hand_half_width_m, body, bb_height=g.bb_height)
+    if adjust is not None:      # a position change to test, see sweep.py
+        pose = adjust(pose)
     J = pose.joints
     rider = rider_mesh(pose, helmet)
     hip_c = (J["near_hip"] + J["far_hip"]) / 2

@@ -90,6 +90,7 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         "created": time.strftime("%Y-%m-%d %H:%M"),
         "side": a.side, "revolutions": len(a.revolutions), "cadence_rpm": a.cadence_rpm,
         "headline": result.headline,
+        "recommendations": [{"area": r.area, "why": r.why, "action": r.action} for r in recs],
         "metrics": [{**asdict(s), "spread": a.spread.get(s.metric)} for s in scores],
         "aero": ({**asdict(est), "cda_mid": est.cda_mid} if est else None),
     }

@@ -97,15 +97,20 @@ def summarise(case="."):
         if d is not None:
             out["parts"][p] = tail_stats(d["Cd"])[0]
     f = read_dat(os.path.join(case, "postProcessing/forces_total/*/force*.dat"))
+    hx, hy = info.get("heading", [1, 0, 0])[:2]
+    ax, ay = info.get("axle", [0, 1, 0])[:2]
+    out["yaw_deg"] = info.get("yaw_deg", 0)
+    out["mesh"] = info.get("mesh", "medium")
     if f is not None and "pressure_x" in f:
-        px, vx = -tail_stats(f["pressure_x"])[0], -tail_stats(f["viscous_x"])[0]
+        px = -tail_stats(f["pressure_x"] * hx + f["pressure_y"] * hy)[0]
+        vx = -tail_stats(f["viscous_x"] * hx + f["viscous_y"] * hy)[0]
         out["pressure_share"] = px / (px + vx) if px + vx else None
     spin = 0.0
     out["spin_W"] = {}
     for w in ("wheel_front", "wheel_rear"):
         m = read_dat(os.path.join(case, f"postProcessing/spin_{w}/*/moment*.dat"))
         if m is not None:
-            my = tail_stats(m["total_y"])[0]
+            my = tail_stats(m["total_x"] * ax + m["total_y"] * ay)[0]
             watts = abs(my * info["omega"])
             out["spin_W"][w] = watts
             spin += watts
