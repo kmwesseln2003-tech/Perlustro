@@ -247,3 +247,39 @@ def test_tape_measurements_change_body_size():
     big = cfd.projected_area(cfd.rider_mesh(cfd.pose_from_video(
         a, 1.8, body={"chest_width": 0.42, "thigh_circ": 0.65, "upper_arm_circ": 0.38})))
     assert big > avg * 1.05
+
+
+def test_sweep_builds_cases_and_summarises(tmp_path):
+    import json
+    from perlustro import sweep
+    track, _ = synthetic_track()
+    a = analysis.analyse(track, rules.measures(rules.load_rules()))
+    root = sweep.build(a, tmp_path / "sw", 1.8, ["position", "yaw"], mass_kg=85)
+    names = [r["name"] for r in json.loads((root / "sweep.json").read_text())["runs"]]
+    assert "pads_down_20mm" in names and "yaw_10" in names
+    assert "rotatingWallVelocity" in (root / "yaw_10/openfoam_case/0.orig/U").read_text()
+    # pads lower really lowers the elbows
+    from perlustro import cfd
+    p0 = cfd.pose_from_video(a, 1.8)
+    p1 = sweep.pads_down(20)(p0)
+    assert abs((p0.joints["near_elbow"][2] - p1.joints["near_elbow"][2]) - 0.02) < 0.004
+    for n, cda in (("baseline", 0.25), ("pads_down_20mm", 0.24), ("yaw_10", 0.27)):
+        d = root / n / "openfoam_case" / "results"
+        d.mkdir(parents=True)
+        (d / "summary.json").write_text(json.dumps({"cda": cda, "side_N": 5.0}))
+    text = sweep.summarise(root)
+    assert "Arm pads 20 mm lower" in text and "Crosswind" in text
+
+
+def test_pdf_report(tmp_path):
+    import json
+    from perlustro import profile, report_pdf
+    d = tmp_path / "run"
+    d.mkdir()
+    (d / "report.json").write_text(json.dumps({
+        "video": "x.mov", "mode": "triathlon", "created": "today", "revolutions": 5, "cadence_rpm": 85,
+        "headline": "Looks good", "recommendations": [{"area": "Saddle height", "why": "", "action": "Raise 5 mm"}],
+        "metrics": [{"label": "Knee", "value": 140, "unit": "°", "target": [140, 148], "status": "in_target"}],
+        "aero": {"cda_mid": 0.26}}))
+    pdf = report_pdf.build(d, profile.Profile(weight_kg=75))
+    assert pdf.exists() and pdf.read_bytes()[:4] == b"%PDF"

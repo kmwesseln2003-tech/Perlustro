@@ -39,11 +39,31 @@ def _w(path: Path, cls: str, obj: str, body: str) -> None:
     path.write_text(HEADER.format(cls=cls, obj=obj) + body)
 
 
+MESH_LEVELS = {   # name -> (surface levels, near-bike box level, tyre contact level, feature level)
+    "coarse": ("(2 3)", 2, 4, 3),
+    "medium": ("(3 4)", 3, 5, 4),
+    "fine": ("(4 5)", 3, 5, 5),
+}
+
+
 def write_case(geometry_dir: Path, out_dir: Path, cores: int = 4, fine: bool = False,
-               iterations: int = 600, mass_kg: float | None = None, ride: dict | None = None) -> Path:
+               iterations: int = 600, mass_kg: float | None = None, ride: dict | None = None,
+               mesh: str = "medium", yaw_deg: float = 0.0) -> Path:
     """geometry_dir: the folder cfd.export wrote (rider/frame/wheel STLs + parts.json).
     mass_kg: rider + bike, for the speed-at-power numbers (optional).
-    ride: optional {"rho": air density on the ride, "crr": ..., "drivetrain": ..., "field_cda": ...}."""
+    ride: optional {"rho": air density on the ride, "crr": ..., "drivetrain": ..., "field_cda": ...}.
+    mesh: "coarse", "medium" or "fine" (for a mesh-independence check).
+    yaw_deg: crosswind angle. The bike is turned by this much; the air still
+    flows along -x at the apparent-wind speed, so drag is reported along the
+    bike's own direction of travel (what slows you down)."""
+    if fine:
+        mesh = "fine"
+    surf_lev, near_lev, contact_lev, feat_lev = MESH_LEVELS[mesh]
+    psi = np.radians(yaw_deg)
+    rot = np.array([[np.cos(psi), -np.sin(psi), 0], [np.sin(psi), np.cos(psi), 0], [0, 0, 1]])
+    heading = rot @ np.array([1.0, 0, 0])
+    axle = rot @ np.array([0, 1.0, 0])
+    ground_speed = SPEED * np.cos(psi)      # crosswind: the bike moves slower than the apparent wind
     import json
     import sys
     import trimesh
@@ -56,6 +76,9 @@ def write_case(geometry_dir: Path, out_dir: Path, cores: int = 4, fine: bool = F
     meshes = {}
     for name in PARTS:
         m = trimesh.load(geometry_dir / f"{name}.stl")
+        T = np.eye(4)
+        T[:3, :3] = rot
+        m.apply_transform(T)
         m.apply_translation([0, 0, -SINK])
         meshes[name] = m
         tri = out / "constant" / "triSurface" / f"{name}.stl"
@@ -66,17 +89,16 @@ def write_case(geometry_dir: Path, out_dir: Path, cores: int = 4, fine: bool = F
     rider_lo, rider_hi = meshes["rider"].bounds
     L = float(hi[0] - lo[0])
     R = float(meta["wheel_radius"])
-    omega = SPEED / (R - SINK)          # rolling without slipping on the road
-    hubs = {k: np.array(v) - [0, 0, SINK] for k, v in meta["hubs"].items()}
+    omega = ground_speed / (R - SINK)   # rolling without slipping on the road
+    hubs = {k: rot @ np.array(v) - [0, 0, SINK] for k, v in meta["hubs"].items()}
 
     # Domain: 3 m ahead (inlet at +x), 6 m behind, 2 m each side, 3 m high.
     x0, x1 = float(lo[0]) - 6.0, float(hi[0]) + 3.0
-    y0, y1 = -2.0, 2.0
+    y0, y1 = (-2.0, 2.0) if not yaw_deg else (-2.5, 2.5)
     z0, z1 = 0.0, 3.0
-    base = 0.08 if fine else 0.1
+    base = 0.1
     nx, ny, nz = (int(round((x1 - x0) / base)), int(round((y1 - y0) / base)), int(round((z1 - z0) / base)))
-    lev = {"rider": "(4 5)" if fine else "(3 4)", "frame": "(4 5)" if fine else "(3 4)",
-           "wheel_front": "(4 5)" if fine else "(3 4)", "wheel_rear": "(4 5)" if fine else "(3 4)"}
+    lev = {n: surf_lev for n in PARTS}
 
     U = f"({-SPEED} 0 0)"
     k = 1.5 * (SPEED * 0.01) ** 2
@@ -133,7 +155,7 @@ castellatedMeshControls
     minRefinementCells  10;
     maxLoadUnbalance    0.10;
     nCellsBetweenLevels 3;
-    features ( {" ".join(f'{{ file "{n}.eMesh"; level 4; }}' for n in PARTS)} );
+    features ( {" ".join(f'{{ file "{n}.eMesh"; level {feat_lev}; }}' for n in PARTS)} );
     refinementSurfaces
     {{
 {chr(10).join(f"        {n} {{ level {lev[n]}; patchInfo {{ type wall; }} }}" for n in PARTS)}
@@ -142,8 +164,8 @@ castellatedMeshControls
     refinementRegions
     {{
         wakeBox {{ mode inside; levels ((1e15 2)); }}
-        nearBox {{ mode inside; levels ((1e15 3)); }}
-{chr(10).join(f"        contact_{n} {{ mode inside; levels ((1e15 5)); }}" for n in hubs)}
+        nearBox {{ mode inside; levels ((1e15 {near_lev})); }}
+{chr(10).join(f"        contact_{n} {{ mode inside; levels ((1e15 {contact_lev})); }}" for n in hubs)}
     }}
     // deliberately off the block-mesh cell faces
     locationInMesh ({x1 - 0.5 + 0.0317:.4f} 1.5173 2.5131);
@@ -219,8 +241,8 @@ mergeTolerance 1e-6;
         rhoInf          1.2;
         CofR            (0 0 0);
         liftDir         (0 0 1);
-        dragDir         (-1 0 0);
-        pitchAxis       (0 1 0);
+        dragDir         ({-heading[0]:.6f} {-heading[1]:.6f} 0);
+        pitchAxis       ({axle[0]:.6f} {axle[1]:.6f} 0);
         magUInf         {SPEED};
         lRef            {L:.3f};
         Aref            1;
@@ -392,14 +414,15 @@ RAS { RASModel kOmegaSST; turbulence on; printCoeffs on; }
 
     def spin(n):
         c = hubs[n]
-        return (f"type rotatingWallVelocity; origin ({c[0]:.5f} {c[1]:.5f} {c[2]:.5f}); axis (0 1 0); "
+        return (f"type rotatingWallVelocity; origin ({c[0]:.5f} {c[1]:.5f} {c[2]:.5f}); axis ({axle[0]:.6f} {axle[1]:.6f} 0); "
                 f"omega constant {omega:.4f}; value uniform (0 0 0);")
 
     slip = "type slip;"
     field("U", "volVectorField", "[0 1 -1 0 0 0 0]", U, {
         "inlet": f"type fixedValue; value uniform {U};",
         "outlet": "type inletOutlet; inletValue uniform (0 0 0); value $internalField;",
-        "ground": f"type fixedValue; value uniform {U};",   # road moving under the rider
+        # road moving under the bike, along the bike's own direction
+        "ground": f"type fixedValue; value uniform ({-heading[0] * ground_speed:.5f} {-heading[1] * ground_speed:.5f} 0);",
         "top": slip, "sides": slip,
         "rider": "type noSlip;", "frame": "type noSlip;",
         "wheel_front": spin("wheel_front"), "wheel_rear": spin("wheel_rear"),
@@ -446,7 +469,7 @@ touch rider.foam
 tail -n 3 postProcessing/total/0/coefficient.dat
 """)
     ride = ride or {}
-    run_info = {"speed_ms": SPEED, "rho": 1.2, "omega": omega, "wheel_radius": R, "mass_kg": mass_kg,
+    run_info = {"speed_ms": SPEED, "rho": 1.2, "mesh": mesh, "yaw_deg": yaw_deg, "heading": heading.tolist(), "axle": axle.tolist(), "ground_speed_ms": ground_speed, "omega": omega, "wheel_radius": R, "mass_kg": mass_kg,
                 "rho_ride": ride.get("rho", 1.2), "crr": ride.get("crr", 0.004),
                 "drivetrain": ride.get("drivetrain", 0.025), "field_cda": ride.get("field_cda"),
                 "rider_frontal_area": meta.get("rider_frontal_area"),
@@ -458,7 +481,8 @@ tail -n 3 postProcessing/total/0/coefficient.dat
 # Run this case in the ESI OpenFOAM Docker image (downloads it the first time).
 cd "$(dirname "$0")" || exit 1
 IMAGE="${{OPENFOAM_IMAGE:-opencfd/openfoam-default}}"
-docker run --rm -it -v "$PWD":/case \\
+TTY=""; [ -t 0 ] && TTY="-it"     # interactive only when run from a terminal
+docker run --rm $TTY -v "$PWD":/case \\
   -e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \\
   "$IMAGE" bash -c 'for f in /usr/lib/openfoam/openfoam*/etc/bashrc; do . "$f"; done; cd /case && ./Allrun' || exit 1
 # The image has no Python, so the numbers and pictures are made here on the Mac.
