@@ -99,7 +99,7 @@ def _ellipsoid(centre, axes, direction):
 
 def pose_from_video(a: StrokeAnalysis, height_m: float, crank_deg: float = 0.0,
                     hand_half_width_m: float = 0.10, body: dict | None = None,
-                    bb_height: float = BB_HEIGHT) -> Pose3D:
+                    bb_height: float = BB_HEIGHT, widths: dict | None = None) -> Pose3D:
     """Turn the 2D side-view joints into a 3D pose at a given crank angle.
 
     crank_deg: 0 = visible foot forward with cranks level, 90 = visible foot at
@@ -143,6 +143,15 @@ def pose_from_video(a: StrokeAnalysis, height_m: float, crank_deg: float = 0.0,
                 out[f"{side}_{name}"] = to3(J[name][frame], sgn * lateral[name])
     sh_half = (body["shoulder_width"] / 2 - 0.045) if "shoulder_width" in body else SHOULDER_JOINT_W * height_m / 2
     arm = {"shoulder": sh_half, "elbow": hand_half_width_m, "wrist": hand_half_width_m * 0.8}
+    if widths:   # measured from a diagonal video: joint centre widths, left to right
+        w = {k: v / 2 for k, v in widths.items() if 0.02 < v < 1.0}
+        leg = {"hip": w.get("hip"), "knee": w.get("knee"), "ankle": w.get("ankle"),
+               "heel": w.get("heel", w.get("ankle")), "foot_index": w.get("foot_index", w.get("ankle"))}
+        leg = {k: v for k, v in leg.items() if v}
+        for side, frame, sgn in (("near", i, 1), ("far", j, -1)):
+            for name, y in leg.items():
+                out[f"{side}_{name}"] = to3(J[name][frame], sgn * y)
+        arm.update({k: w[k] for k in ("shoulder", "elbow", "wrist") if k in w})
     for side, sgn in (("near", 1), ("far", -1)):
         for name, y in arm.items():
             out[f"{side}_{name}"] = to3(np.nanmedian(J[name], axis=0), sgn * y)
@@ -231,7 +240,7 @@ def rider_mesh(p: Pose3D, helmet: str = "road") -> trimesh.Trimesh:
 
 def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float = 0.0,
            hand_half_width_m: float = 0.10, body: dict | None = None, bike=None,
-           helmet: str = "road", aero_bars: bool = True, adjust=None) -> dict[str, Path]:
+           helmet: str = "road", aero_bars: bool = True, adjust=None, widths: dict | None = None) -> dict[str, Path]:
     """Write the rider, frame and each wheel as separate STLs (so the CFD can
     split drag by part and spin the wheels) plus a combined file for viewing.
 
@@ -243,7 +252,7 @@ def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float =
     g = bike or bike_mod.BikeGeometry()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    pose = pose_from_video(a, height_m, crank_deg, hand_half_width_m, body, bb_height=g.bb_height)
+    pose = pose_from_video(a, height_m, crank_deg, hand_half_width_m, body, bb_height=g.bb_height, widths=widths)
     if adjust is not None:      # a position change to test, see sweep.py
         pose = adjust(pose)
     J = pose.joints
@@ -266,7 +275,7 @@ def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float =
             "wheel_radius": g.wheel_radius, "hubs": {"wheel_front": front.tolist(), "wheel_rear": rear.tolist()},
             "rider_frontal_area": projected_area(rider),
             "total_frontal_area": projected_area(trimesh.util.concatenate(list(parts.values()))),
-            "body_measured": sorted(body or {}), "bike": bike_mod.asdict(g)}
+            "body_measured": sorted(body or {}), "widths_from_diagonal": widths or None, "bike": bike_mod.asdict(g)}
     paths["meta"] = out_dir / "parts.json"
     paths["meta"].write_text(json.dumps(meta, indent=2))
     (out_dir / "README.txt").write_text(f"""Perlustro preliminary CFD geometry

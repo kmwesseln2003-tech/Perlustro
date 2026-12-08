@@ -93,7 +93,8 @@ def plan(studies: list[str]) -> list[dict]:
 
 
 def build(a, root: Path, height_m: float, studies: list[str], *, body=None, bike=None, helmet="tt",
-          aero_bars=True, hand_half_width_m=0.10, cores=4, iterations=500, mass_kg=None, ride=None) -> Path:
+          aero_bars=True, hand_half_width_m=0.10, cores=4, iterations=500, mass_kg=None, ride=None,
+          widths=None) -> Path:
     from . import cfd, openfoam
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -101,7 +102,7 @@ def build(a, root: Path, height_m: float, studies: list[str], *, body=None, bike
     for r in runs:
         d = root / r["name"]
         cfd.export(a, height_m, d / "geometry", r["crank"], hand_half_width_m, body, bike=bike, helmet=helmet,
-                   aero_bars=aero_bars, adjust=r["adjust"])
+                   aero_bars=aero_bars, adjust=r["adjust"], widths=widths)
         openfoam.write_case(d / "geometry", d / "openfoam_case", cores=cores, iterations=iterations,
                             mass_kg=mass_kg, ride=ride, mesh=r["mesh"], yaw_deg=r["yaw"])
     (root / "sweep.json").write_text(json.dumps(
@@ -264,6 +265,8 @@ def main(argv=None) -> int:
     p.add_argument("--cores", type=int, default=4)
     p.add_argument("--iterations", type=int, default=500)
     p.add_argument("--no-outline", action="store_true", help="don't measure body thickness from the video")
+    p.add_argument("--widths-from", metavar="ANALYSIS_DIR",
+                   help="use the body widths measured in a diagonal-view analysis (its report.json)")
     p.add_argument("--out", default="output")
     args = p.parse_args(argv)
     if args.summarise:
@@ -298,7 +301,9 @@ def main(argv=None) -> int:
     studies = [s.strip() for s in args.studies.split(",") if s.strip()]
     print(f"Building {len(plan(studies))} cases in {root} ...")
     build(a, root, height, studies, body=body, bike=g, helmet=args.helmet, aero_bars=args.mode == "triathlon",
-          hand_half_width_m=half, cores=args.cores, iterations=args.iterations, mass_kg=mass, ride=prof.ride())
+          hand_half_width_m=half, cores=args.cores, iterations=args.iterations, mass_kg=mass, ride=prof.ride(),
+          widths=(json.loads((Path(args.widths_from) / "report.json").read_text()).get("widths_m")
+                  if args.widths_from else None))
     print(f"Done. Run them with:\n  {root / 'run_all.sh'}")
     return 0
 

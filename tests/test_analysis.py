@@ -295,3 +295,47 @@ def test_road_reach_advice_respects_straight_elbows():
     bent = Score("elbow_angle", "Elbow", 150, "in_target", (150, 165), (145, 172), "medium", None)
     reach = [r for r in coach.recommend([sh, bent], mode="road") if r.area == "Reach"][0]
     assert "stem 10 mm longer" in reach.action
+
+
+def diagonal_track(angle_deg=45.0):
+    """The synthetic side-view rider seen by a camera turned `angle_deg` from side-on."""
+    from perlustro.pose import PoseTrack
+    side_track, j = synthetic_track(revs=6)
+    n = len(j["hip"])
+    half_rev = int(round(30.0 * 60 / 90 / 2))
+    lateral = dict(shoulder=190, elbow=100, wrist=80, hip=90, knee=100, ankle=85, heel=85, foot_index=85)
+    s, c = np.sin(np.radians(90 - angle_deg)), np.cos(np.radians(90 - angle_deg))
+    cx = BB[0]
+    xy = {"left": {}, "right": {}}
+    for name, v in j.items():
+        far = np.roll(v, half_rev, axis=0) if name in ("knee", "ankle", "heel", "foot_index") else v
+        for side, pts, sgn in (("left", v, 1), ("right", far, -1)):
+            out = pts.astype(float).copy()
+            out[:, 0] = cx + (pts[:, 0] - cx) * s + sgn * lateral[name] * c
+            xy[side][name] = out
+    vis = {"left": {k: np.full(n, 0.99) for k in j}, "right": {k: np.full(n, 0.6) for k in j}}
+    return PoseTrack(30.0, 30.0, 1080, 1920, np.arange(n), xy, vis), j, lateral
+
+
+def test_diagonal_view_recovers_side_angles_and_widths():
+    from perlustro import diagonal
+    track, j, lateral = diagonal_track(45)
+    d = diagonal.measure(track)
+    assert d.near == "left"
+    assert d.angle_deg == pytest.approx(45, abs=2)
+    assert d.halfwidth_px["shoulder"] == pytest.approx(190, rel=0.05)
+    assert d.halfwidth_px["knee"] == pytest.approx(100, rel=0.08)
+    side = diagonal.to_side_view(track, d)
+    a = analysis.analyse(side, rules.measures(rules.load_rules()), side="left")
+    knee = angle_at(j["hip"], j["knee"], j["ankle"])
+    assert a.values["knee_extension_bdc"] == pytest.approx(np.max(knee), abs=2.5)
+    sh = angle_at(j["hip"], j["shoulder"], j["elbow"])
+    assert a.values["shoulder_angle"] == pytest.approx(np.median(sh), abs=2.5)
+
+
+def test_diagonal_widths_reach_the_cfd_body():
+    from perlustro import cfd
+    track, _ = synthetic_track()
+    a = analysis.analyse(track, rules.measures(rules.load_rules()))
+    p = cfd.pose_from_video(a, 1.8, widths={"knee": 0.30, "elbow": 0.24, "shoulder": 0.36})
+    assert abs(p.joints["near_knee"][1] - 0.15) < 1e-9 and abs(p.joints["far_elbow"][1] + 0.12) < 1e-9
