@@ -438,7 +438,13 @@ with tab_now:
             pick = None
         if st.button("Make a one-page PDF report"):
             from perlustro import report_pdf
-            st.session_state.pdf = str(report_pdf.build(r.out_dir, prof, sweep_dir=pick.parent if pick else None))
+            try:
+                st.session_state.pdf = str(report_pdf.build(r.out_dir, prof, sweep_dir=pick.parent if pick else None))
+            except Exception as e:
+                import traceback
+                st.error(f"Could not make the PDF: {e}")
+                st.code(traceback.format_exc()[-2500:], language="text")
+                st.caption("Copy this box into the chat so it can be fixed.")
         if st.session_state.get("pdf") and Path(st.session_state.pdf).exists():
             pdf = Path(st.session_state.pdf)
             st.download_button("Download the PDF report", pdf.read_bytes(), file_name=pdf.name, mime="application/pdf")
