@@ -25,7 +25,10 @@ BB_HEIGHT = 0.27
 
 # Segment lengths and widths as a fraction of standing height (Winter).
 THIGH, SHANK, UPPER_ARM, FOREARM = 0.245, 0.246, 0.186, 0.146
-SHOULDER_W, HIP_W = 0.259, 0.191
+SHOULDER_JOINT_W = 0.21    # distance between shoulder joint centres
+HIP_JOINT_HALF = 0.05      # hip joint centre to midline
+FOOT_HALF = 0.085          # pedal stance (Q-factor) half width, metres
+SHOULDER_W = 0.259         # outer shoulder (biacromial) width
 # Radii (fraction of height), rough averages for trained cyclists.
 R_THIGH, R_SHANK, R_UARM, R_FARM, R_HEAD, R_NECK = 0.040, 0.026, 0.022, 0.017, 0.058, 0.028
 TORSO_HALF_WIDTH, TORSO_HALF_DEPTH = 0.095, 0.062
@@ -69,7 +72,8 @@ def _ellipsoid(centre, axes, direction):
     return m
 
 
-def pose_from_video(a: StrokeAnalysis, height_m: float, crank_deg: float = 0.0) -> Pose3D:
+def pose_from_video(a: StrokeAnalysis, height_m: float, crank_deg: float = 0.0,
+                    hand_half_width_m: float = 0.10) -> Pose3D:
     """Turn the 2D side-view joints into a 3D pose at a given crank angle.
 
     crank_deg: 0 = visible foot forward with cranks level, 90 = visible foot at
@@ -98,16 +102,16 @@ def pose_from_video(a: StrokeAnalysis, height_m: float, crank_deg: float = 0.0) 
         q = (np.asarray(p) - bb) * scale
         return np.array([q[0] * fwd, y, -q[1] + BB_HEIGHT])
 
-    hw, sw = HIP_W * height_m / 2, SHOULDER_W * height_m / 2
+    hip_y = HIP_JOINT_HALF * height_m
+    lateral = {"hip": hip_y, "knee": hip_y * 1.1, "ankle": FOOT_HALF, "heel": FOOT_HALF, "foot_index": FOOT_HALF}
     out = {}
-    for side, frame, y in (("near", i, hw), ("far", j, -hw)):
-        for name in ("hip", "knee", "ankle", "heel", "foot_index"):
-            out[f"{side}_{name}"] = to3(J[name][frame], y * (0.6 if name in ("ankle", "heel", "foot_index") else 1))
-    arm_y = None
-    for side, y in (("near", 1), ("far", -1)):
-        for name in ("shoulder", "elbow", "wrist"):
-            w = sw if name == "shoulder" else sw * 0.75   # elbows/hands a bit inside the shoulders
-            out[f"{side}_{name}"] = to3(np.nanmedian(J[name], axis=0), y * w)
+    for side, frame, sgn in (("near", i, 1), ("far", j, -1)):
+        for name, y in lateral.items():
+            out[f"{side}_{name}"] = to3(J[name][frame], sgn * y)
+    arm = {"shoulder": SHOULDER_JOINT_W * height_m / 2, "elbow": hand_half_width_m, "wrist": hand_half_width_m * 0.8}
+    for side, sgn in (("near", 1), ("far", -1)):
+        for name, y in arm.items():
+            out[f"{side}_{name}"] = to3(np.nanmedian(J[name], axis=0), sgn * y)
     return Pose3D(out, height_m)
 
 
@@ -156,7 +160,7 @@ def rider_mesh(p: Pose3D) -> trimesh.Trimesh:
     parts.append(_ellipsoid(hip_c + axis * 0.5, [L * 0.56, TORSO_HALF_WIDTH * H, TORSO_HALF_DEPTH * H],
                             axis))
     # pelvis block linking the hips
-    parts.append(_capsule(J["near_hip"], J["far_hip"], R_THIGH * H * 1.15))
+    parts.append(_capsule(J["near_hip"], J["far_hip"], R_THIGH * H * 1.25))
     # neck and head, ahead of the shoulders along the torso line
     u = axis / L
     neck = sh_c + u * 0.05 * H
@@ -196,10 +200,12 @@ def bike_mesh(p: Pose3D) -> trimesh.Trimesh:
     return _clean_union(parts)
 
 
-def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float = 0.0) -> dict[str, Path]:
+def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float = 0.0,
+           hand_half_width_m: float = 0.10) -> dict[str, Path]:
+    """hand_half_width_m: half the arm-pad (aero) or hood (road) centre-to-centre width."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    pose = pose_from_video(a, height_m, crank_deg)
+    pose = pose_from_video(a, height_m, crank_deg, hand_half_width_m)
     rider = rider_mesh(pose)
     rider_bike = _clean_union([rider, bike_mesh(pose)])
     paths = {"rider": out_dir / "rider.stl", "rider_bike": out_dir / "rider_bike.stl"}

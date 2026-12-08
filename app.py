@@ -202,7 +202,11 @@ with tab_now:
                         root = r.out_dir / "cfd"
                         for ang in angles:
                             d = root / f"crank_{ang:03d}"
-                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang)
+                            if r.mode == "triathlon":
+                                half = (prof.pad_width_cm or 20) / 200
+                            else:
+                                half = (prof.hood_width_cm or 40) / 200
+                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half)
                             import trimesh
                             area = cfd.projected_area(trimesh.load(paths["rider"]))
                             openfoam.write_case(paths["rider_bike"], d / "openfoam_case", area, cores=cores)
