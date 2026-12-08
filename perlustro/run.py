@@ -35,6 +35,8 @@ class RunResult:
     times_s: list[float]
     snapshots: dict[str, Path]
     aero: aero.AeroEstimate | None = None
+    video: Path | None = None
+    frame_indices: list | None = None
 
 
 def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, side=None, rules_path=None,
@@ -79,6 +81,8 @@ def run(video, *, mode="triathlon", view="side", start_s=0.0, duration_s=20.0, s
         times_s=(track.frame_indices / track.source_fps).tolist(),
         snapshots=snaps,
         aero=est,
+        video=video,
+        frame_indices=list(map(int, track.frame_indices)),
     )
     report = {
         "video": str(video), "mode": mode, "view": view, "pose_model": pose_model,

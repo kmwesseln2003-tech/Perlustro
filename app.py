@@ -207,18 +207,34 @@ with tab_now:
                                         help="0 = cranks level with this side's foot forward. Several angles "
                                              "give a drag-through-the-pedal-stroke profile.")
                 cores = st.slider("CPU cores for OpenFOAM", 1, 12, 4)
+                use_outline = st.checkbox("Measure body thickness from the video outline", value=True,
+                                          help="Tape measurements in Rider profile take priority over this.")
                 if st.button("Build CFD model", disabled=not angles):
                     from perlustro import cfd, openfoam
                     import shutil
                     with st.spinner("Building geometry and OpenFOAM cases…"):
                         root = r.out_dir / "cfd"
+                        body = {}
+                        if use_outline:
+                            import numpy as np
+                            from perlustro import silhouette
+                            J = a.joints
+                            px = (np.nanmedian(np.linalg.norm(J["hip"] - J["knee"], axis=1))
+                                  + np.nanmedian(np.linalg.norm(J["knee"] - J["ankle"], axis=1)))
+                            scale = (cfd.THIGH + cfd.SHANK) * prof.height_cm / 100 / px
+                            n = len(r.frame_indices)
+                            got = silhouette.measure(r.video, r.frame_indices, J,
+                                                     list(range(0, n, max(1, n // 6)))[:6], scale)
+                            body, rejected = silhouette.body_from_outline(got, prof.height_cm / 100)
+                            st.session_state.outline = (body, rejected)
+                        body.update(prof.body())   # tape measurements win
                         for ang in angles:
                             d = root / f"crank_{ang:03d}"
                             if r.mode == "triathlon":
                                 half = (prof.pad_width_cm or 20) / 200
                             else:
                                 half = (prof.hood_width_cm or 40) / 200
-                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half, prof.body())
+                            paths = cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half, body)
                             import trimesh
                             area = cfd.projected_area(trimesh.load(paths["rider"]))
                             openfoam.write_case(paths["rider_bike"], d / "openfoam_case", area, cores=cores)
@@ -227,6 +243,13 @@ with tab_now:
                 if st.session_state.get("cfd_zip"):
                     z = Path(st.session_state.cfd_zip)
                     st.success(f"Saved to {z.parent / 'cfd'}")
+                    if st.session_state.get("outline"):
+                        got, rej = st.session_state.outline
+                        if got:
+                            st.caption("From the video outline: " + ", ".join(
+                                f"{k.replace('_', ' ')} {v * 100:.0f} cm" for k, v in got.items())
+                                + (". Not used (overlapping body parts): " + ", ".join(k.replace('_', ' ') for k in rej)
+                                   if rej else ""))
                     st.download_button("Download CFD files (.zip)", z.read_bytes(), file_name=z.name)
                     st.code(f'cd "{z.parent / "cfd" / "crank_000" / "openfoam_case"}"\n./run_docker.sh',
                             language="bash")

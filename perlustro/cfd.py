@@ -241,7 +241,7 @@ def export(a: StrokeAnalysis, height_m: float, out_dir: Path, crank_deg: float =
     (out_dir / "README.txt").write_text(f"""Perlustro preliminary CFD geometry
 Units: metres. x = direction of travel, y = rider's left, z = up.
 Ground plane at z = 0. Bottom bracket at x = 0, z = {BB_HEIGHT}.
-Rider height used for scaling: {height_m:.2f} m. Tape measurements used: {", ".join(sorted(body)) if body else "none (height-based averages)"}. Crank angle {crank_deg:.0f} deg
+Rider height used for scaling: {height_m:.2f} m. Measured body sizes used (tape or video outline): {", ".join(sorted(body)) if body else "none (height-based averages)"}. Crank angle {crank_deg:.0f} deg
 (0 = visible foot forward, cranks level; 90 = visible foot at the top).
 
 rider.stl       rider only, watertight, ASCII STL, {len(rider.faces)} faces
