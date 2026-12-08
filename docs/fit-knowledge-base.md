@@ -38,6 +38,25 @@ torso angle from horizontal, closed hip angle at top of stroke, and ankle angle.
 - **Upper arm.** 220 Triathlon suggests the upper arm sits between vertical and
   10-20° forward.
 
+## Road mode (hands on the hoods)
+
+Numbers live in [`fit_rules/road_ranges.yaml`](../fit_rules/road_ranges.yaml).
+
+| Measurement | Target | OK range | How sure | Main fix |
+|---|---|---|---|---|
+| Knee angle, bottom of stroke | 140-148° | 137-150° | High | Saddle height |
+| Knee angle, top of stroke | 65-75° | 62-80° | Low | Saddle height, crank length |
+| Hip angle at top of stroke (shoulder-hip-knee) | 55-65° | 50-70° | Low | Bar height, stem |
+| Torso angle from horizontal | 35-50° | 30-55° | Medium | Bar height, stem |
+| Shoulder angle (hip-shoulder-elbow) | 85-95° | 80-100° | Medium | Stem length |
+| Elbow angle (shoulder-elbow-wrist) | 150-165° | 145-172° | Medium | Stem length, relax |
+
+- **Knee** ranges are the same research as triathlon mode.
+- **Hip at the top:** 55-65° on a road bike (Burt 2014, summarised by Holliday & Swart 2021).
+- **Torso:** 30-45° racing, 40-50° fitness, 50-60° casual with hands on the hoods (Pruitt & Matheny), so 35-50° covers sporty-to-fitness riding.
+- **Shoulder:** BikeFit uses about 90° for road as well as triathlon.
+- **Elbow:** 20-30° of bend on the hoods (Burt) to a "soft bend of about 10°" (Cyclingnews).
+
 ## Known limits
 
 - One side-on camera only sees the side facing it. Knee tracking (knees
@@ -59,4 +78,5 @@ torso angle from horizontal, closed hip angle at top of stroke, and ankle angle.
 - [Slowtwitch: Hip angle](https://www.slowtwitch.com/industry/hip-angle/)
 - [BikeFit: How to fit a triathlon or TT bike, part 3](https://bikefit.com/blogs/bikefit-blog/how-to-fit-a-triathlon-or-tt-bike-part-3-upper-body-positioning)
 - [220 Triathlon: What should be measured in a good triathlon bike fitting](https://www.220triathlon.com/gear/bike/what-should-be-measured-in-a-good-triathlon-bike-fitting/)
+- [Cyclingnews: Bike fit, a comprehensive guide](https://www.cyclingnews.com/features/bike-fit-guide/)
 - [Roadman Cycling: Triathlon aero position guide](https://roadmancycling.com/blog/triathlon-aero-position-guide)

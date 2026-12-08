@@ -1,7 +1,7 @@
 # Perlustro
 
 Bike fitting from video, using joint analysis, with a focus on the triathlon
-and time-trial position.
+and time-trial position. A road mode (hands on the hoods) is also included.
 
 ## What it does today
 
@@ -37,7 +37,7 @@ If macOS says the file can't be opened, right-click it and choose Open.
 ## Command line
 
 ```
-python3 -m perlustro path/to/video.mov --start 5 --duration 15
+python3 -m perlustro path/to/video.mov --start 5 --duration 15 [--mode road]
 ```
 
 The pose model downloads once to `~/.perlustro/models`.

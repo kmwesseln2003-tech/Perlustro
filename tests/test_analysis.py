@@ -100,3 +100,22 @@ def test_every_scored_rule_is_complete():
             assert alo <= lo < hi <= ahi, key
             assert m["advice"]["too_low"] and m["advice"]["too_high"], key
         assert m["measure"] in analysis.AGGREGATORS, key
+
+
+@pytest.mark.parametrize("mode", ["triathlon", "road"])
+def test_both_modes_analyse_and_score(mode):
+    track, _ = synthetic_track()
+    fit_rules = rules.load_rules(mode=mode)
+    a = analysis.analyse(track, rules.measures(fit_rules))
+    scored = [s for s in rules.score(fit_rules, a.values) if s.status != "info"]
+    assert len(scored) >= 5
+    assert set(rules.measures(fit_rules)) <= set(a.series)
+
+
+def test_road_rules_are_complete():
+    for key, m in rules.load_rules(mode="road")["metrics"].items():
+        if m.get("scored", True):
+            lo, hi = m["target"]
+            alo, ahi = m["acceptable"]
+            assert alo <= lo < hi <= ahi, key
+            assert m["advice"]["too_low"] and m["advice"]["too_high"], key

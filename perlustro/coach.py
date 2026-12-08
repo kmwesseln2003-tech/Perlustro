@@ -15,10 +15,10 @@ from .rules import Score
 PRIORITY = [
     ("Saddle height", ["knee_extension_bdc", "knee_flexion_tdc"],
      "Saddle height sets the leg and moves your hip, so fix it first."),
-    ("Hip angle and front-end height", ["hip_angle_fitter"],
-     "Once the saddle is right, the hip angle is your main power-versus-aero trade-off."),
-    ("Arm pad reach", ["shoulder_angle", "upper_arm_from_vertical"],
-     "The cockpit is adjusted last, around a settled saddle and hip."),
+    ("Hip angle and front-end height", ["hip_angle_fitter", "closed_hip_tdc", "torso_angle"],
+     "Once the saddle is right, bar height sets your hip and back, the main comfort-versus-speed trade-off."),
+    ("Reach", ["shoulder_angle", "upper_arm_from_vertical", "elbow_angle"],
+     "Reach (arm pads or stem) is adjusted last, around a settled saddle and hip."),
 ]
 
 

@@ -111,6 +111,7 @@ def analyse(track: PoseTrack, measures: dict[str, str], side: str | None = None)
         "torso_angle": elevation_from_horizontal(J["hip"], J["shoulder"]),
         "closed_hip_tdc": angle_at(J["shoulder"], J["hip"], J["knee"]),
         "ankle_angle": angle_at(J["knee"], J["ankle"], J["foot_index"]),
+        "elbow_angle": angle_at(J["shoulder"], J["elbow"], J["wrist"]),
     }
 
     values, spread = {}, {}

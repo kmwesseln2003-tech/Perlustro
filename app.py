@@ -59,6 +59,8 @@ with st.sidebar:
         start = st.slider("Start (seconds)", 0.0, max(0.0, length - 3), min(5.0, max(0.0, length - 3)), 0.5)
         duration = st.slider("Seconds to analyse", 3.0, max(3.0, min(60.0, length - start)),
                              min(15.0, max(3.0, length - start)), 1.0)
+        mode_label = st.radio("Position in this video", ["Triathlon (aero bars)", "Road (hands on hoods)"])
+        mode = "road" if mode_label.startswith("Road") else "triathlon"
         side = st.radio("Side facing the camera", ["Auto", "left", "right"], horizontal=True)
         go = st.button("Analyse my fit", type="primary", use_container_width=True)
     else:
@@ -78,7 +80,7 @@ with tab_now:
         bar = st.progress(0.0, text="Tracking your joints…")
         try:
             st.session_state.result = run(
-                video, start_s=start, duration_s=duration, side=None if side == "Auto" else side,
+                video, mode=mode, start_s=start, duration_s=duration, side=None if side == "Auto" else side,
                 out_root=OUTPUT, progress=lambda f: bar.progress(min(f, 1.0), text="Tracking your joints…"),
             )
         except Exception as e:  # show any problem in plain words
@@ -95,6 +97,7 @@ with tab_now:
             st.success(r.headline)
         else:
             st.warning(r.headline)
+        st.caption(f"Judged as a **{r.mode}** position.")
         c1, c2, c3 = st.columns(3)
         c1.metric("Pedal strokes analysed", len(a.revolutions))
         c2.metric("Cadence", f"{a.cadence_rpm:.0f} rpm" if a.cadence_rpm else "–")
@@ -130,6 +133,7 @@ with tab_now:
             "Knee": a.series["knee_extension_bdc"],
             "Hip (fitter)": a.series["hip_angle_fitter"],
             "Shoulder": a.series["shoulder_angle"],
+            "Elbow": a.series["elbow_angle"],
         }).set_index("seconds")
         st.line_chart(df, height=280)
 
@@ -147,7 +151,8 @@ with tab_history:
     else:
         rows = []
         for d in past:
-            row = {"When": d.get("created", ""), "Video": Path(d["video"]).name}
+            row = {"When": d.get("created", ""), "Mode": d.get("mode", "triathlon").title(),
+                   "Video": Path(d["video"]).name}
             for m in d["metrics"]:
                 if m["status"] != "info":
                     row[m["label"]] = round(m["value"])

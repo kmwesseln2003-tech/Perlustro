@@ -7,7 +7,12 @@ from pathlib import Path
 
 import yaml
 
-DEFAULT_RULES = Path(__file__).resolve().parent.parent / "fit_rules" / "tri_tt_ranges.yaml"
+RULES_DIR = Path(__file__).resolve().parent.parent / "fit_rules"
+MODES = {
+    "triathlon": RULES_DIR / "tri_tt_ranges.yaml",
+    "road": RULES_DIR / "road_ranges.yaml",
+}
+DEFAULT_RULES = MODES["triathlon"]
 
 
 @dataclass
@@ -22,8 +27,9 @@ class Score:
     advice: str | None
 
 
-def load_rules(path: str | Path | None = None) -> dict:
-    with open(path or DEFAULT_RULES) as f:
+def load_rules(path: str | Path | None = None, mode: str | None = None) -> dict:
+    """Load rules from `path`, or by `mode` ("triathlon" or "road")."""
+    with open(path or MODES[mode or "triathlon"]) as f:
         return yaml.safe_load(f)
 
 
