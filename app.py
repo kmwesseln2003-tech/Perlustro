@@ -189,6 +189,9 @@ with tab_now:
             col.markdown(f":{color}-badge[{text}]  \ntarget {s.target[0]:g}–{s.target[1]:g}{u}  \n"
                         f"OK {s.acceptable[0]:g}–{s.acceptable[1]:g}{u}")
 
+        if r.view == "front" and r.mode == "triathlon":
+            st.caption("Hip and shoulder rock aren't scored in the aero front view: your forearms, bars and head "
+                       "hide those points from a head-on camera. Knee tracking is still reliable.")
         st.subheader("What to change, in order")
         for n, rec in enumerate(r.recommendations, 1):
             with st.container(border=True):
