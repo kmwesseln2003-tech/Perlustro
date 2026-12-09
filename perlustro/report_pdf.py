@@ -59,7 +59,7 @@ def build(report_dir, profile=None, sweep_dir: Path | None = None, out_path: Pat
     elif cfd:
         cda, src = cfd["cda"], "CFD"
     elif rep.get("aero"):
-        cda, src = rep["aero"]["cda_mid"], "side-view estimate"
+        cda, src = rep["aero"]["cda_mid"], "rough estimate from the video; CFD or a field test is more accurate"
     else:
         cda, src = None, None
 
@@ -85,12 +85,14 @@ def build(report_dir, profile=None, sweep_dir: Path | None = None, out_path: Pat
         pos = [(0.05, 0.43), (0.52, 0.43)]
     for (f, title), (x, wd) in zip(shots, pos):
         if f.exists():
-            ax = fig.add_axes([x, 0.69, wd, 0.22])
+            ax = fig.add_axes([x, 0.70, wd, 0.21])
             ax.imshow(mpimg.imread(str(f)))
             ax.set_title(title, fontsize=9)
             ax.axis("off")
 
-    # fit table
+    # Everything below the pictures flows top to bottom, so sections never overlap.
+    # If it doesn't fit on the page, everything is redrawn a little smaller.
+    from .coach import PRIORITY
     rows = [m for m in rep["metrics"] if m.get("status") != "unavailable"]
     if multi:   # add the front view's knee tracking and hip rock
         for r in reps:
@@ -98,29 +100,14 @@ def build(report_dir, profile=None, sweep_dir: Path | None = None, out_path: Pat
                 rows = [m for m in rows if m.get("status") != "info"][:7] + [
                     {**m, "label": m["label"] + " (front)"} for m in r["metrics"]
                     if m.get("status") not in ("unavailable", "info")]
-    ax = fig.add_axes([0.05, 0.475, 0.9, 0.205])
-    ax.axis("off")
-    ax.text(0, 1.0, "Fit", fontsize=13, weight="bold", va="top")
-    y = 0.88
-    for m in rows[:11]:
-        lbl, col = STATUS.get(m["status"], ("", "#777"))
-        u = m.get("unit", "°")
-        tgt = f"target {m['target'][0]:g}–{m['target'][1]:g}{u}" if m.get("target") else ""
-        ax.text(0.0, y, m["label"], fontsize=9, va="top")
-        ax.text(0.52, y, f"{m['value']:.0f}{u}", fontsize=9, va="top", weight="bold")
-        ax.text(0.62, y, tgt, fontsize=8, va="top", color="#555")
-        ax.text(0.86, y, lbl, fontsize=9, va="top", color=col, weight="bold")
-        y -= 0.095
-
-    # coach
-    ax = fig.add_axes([0.05, 0.345, 0.9, 0.125])
-    ax.axis("off")
-    ax.text(0, 1.0, "What to change, in order", fontsize=13, weight="bold", va="top")
-    y = 0.8
-    from .coach import PRIORITY
+    rows = rows[:11]
     order = {area: k for k, (area, _, _) in enumerate(PRIORITY)}
+    knee_ok = any(m.get("metric") == "knee_extension_bdc" and m.get("status") in ("in_target", "acceptable")
+                  for m in rep["metrics"])
     pool = [(order.get(x["area"], 99), x) for i in usable for x in reps[i].get("recommendations", [])
-            if x.get("action") and reps[i].get("view", "side") in ("side", "front")]
+            if x.get("action") and reps[i].get("view", "side") in ("side", "front")
+            # hip rock from the front points at saddle height; trust the side view's knee angle over it
+            and not (multi and knee_ok and x["area"] == "Hip stability")]
     pool.sort(key=lambda t: t[0])
     recs, seen = [], set()
     for _, x in pool:
@@ -128,54 +115,90 @@ def build(report_dir, profile=None, sweep_dir: Path | None = None, out_path: Pat
             seen.add(x["area"])
             recs.append(x)
     recs = recs[:3] or [{"area": "Overall", "action": rep.get("headline", "")}]
-    for n, r in enumerate(recs, 1):
-        txt = textwrap.fill(f"{n}. {r['area']}: {r['action']}", 110)
-        ax.text(0, y, txt, fontsize=8.5, va="top")
-        y -= 0.15 * (txt.count("\n") + 1) + 0.05
+    widths = next((r.get("widths_m") for r in reps if r.get("widths_m")), None)
 
-    # aero
-    ax = fig.add_axes([0.05, 0.04, 0.9, 0.30])
-    ax.axis("off")
-    ax.text(0, 1.0, "Aero", fontsize=13, weight="bold", va="top")
-    if cda is None:
-        ax.text(0, 0.85, "Add your weight in Rider profile (or run CFD / a field test) for aero numbers.",
-                fontsize=9, va="top")
-    else:
-        ax.text(0, 0.88, f"CdA {cda:.3f} m² ({src}). {mass:.0f} kg rider + bike, Crr {ride['crr']}, "
-                f"air {ride['rho']:.3f} kg/m³, 2.5% drivetrain loss.", fontsize=9, va="top")
-        v40 = 40 / 3.6
-        p40 = power_parts(v40, cda, mass, ride["rho"], ride["crr"])
-        drag = 0.5 * ride["rho"] * cda * v40**2
-        ax.text(0, 0.79, f"At 40 km/h (24.9 mph): drag {drag:.1f} N ({drag * 0.2248:.1f} lbf), "
-                f"{p40['aero_W']:.0f} W to push the air + {p40['rolling_W']:.0f} W tyres + "
-                f"{p40['drivetrain_W']:.0f} W drivetrain = {p40['total_W']:.0f} W at the pedals.",
-                fontsize=9, va="top", weight="bold")
-        y = 0.68
-        ax.text(0, y, "Pedal power to hold (air drag part)", fontsize=9, weight="bold", va="top")
-        ax.text(0.5, y, "Speed and time at", fontsize=9, weight="bold", va="top")
-        for k, kmh in enumerate((30, 35, 40, 45)):
-            pp = power_parts(kmh / 3.6, cda, mass, ride["rho"], ride["crr"])
-            ax.text(0, y - 0.085 * (k + 1), f"{kmh} km/h ({kmh * MPH:.1f} mph): {pp['total_W']:.0f} W "
-                    f"({pp['aero_W']:.0f} W)", fontsize=9, va="top")
-        for k, P in enumerate((150, 200, 250, 300)):
-            v = speed_for(P, cda, mass, ride["rho"], ride["crr"])
-            ax.text(0.5, y - 0.085 * (k + 1), f"{P} W: {v * 3.6:.1f} km/h ({v * 3.6 * MPH:.1f} mph), "
-                    f"40 km {hms(40000 / v)}, 112 mi {hms(180000 / v)}", fontsize=9, va="top")
-        widths = next((r.get("widths_m") for r in reps if r.get("widths_m")), None)
-        if widths:
-            ax.text(0, 0.25, "Body widths from the diagonal view (centre to centre): " + ", ".join(
-                f"{k.replace('_', ' ')} {v * 100:.0f} cm" for k, v in widths.items()
-                if k in ("shoulder", "elbow", "hip", "knee")), fontsize=8.5, va="top")
-        if sweep and sweep.get("position"):
-            y = 0.17
-            ax.text(0, y, "Position changes tested in CFD (watts saved at 25 mph, time over 112 mi at 250 W)",
-                    fontsize=9, weight="bold", va="top")
-            for k, r in enumerate(sweep["position"][:4]):
-                ax.text(0, y - 0.055 * (k + 1), f"{r['label']}: {r['w_saved_25mph']:+.1f} W, "
-                        f"{r['s_saved_180k'] / 60:+.1f} min", fontsize=9, va="top")
-        if src != "field test":
-            fig.text(0.05, 0.015, "Model numbers: a field test (Measure real CdA tab) makes these your real watts.",
-                    fontsize=7.5, color="#777", va="top")
+    def draw(scale: float) -> float:
+        texts = []
+        y = [0.672]
+
+        def put(x, txt, size, adv=True, **kw):
+            texts.append(fig.text(x, y[0], txt, fontsize=size * scale, va="top", **kw))
+            if adv:
+                y[0] -= (txt.count("\n") + 1) * size * scale * 1.42 / 72 / 11
+
+        def gap(pt):
+            y[0] -= pt * scale / 72 / 11
+
+        def wrap(txt, size):
+            return textwrap.fill(txt, int(115 * 9 / (size * scale)))
+
+        put(0.05, "Fit", 13, weight="bold")
+        gap(2)
+        for m in rows:
+            lbl, col = STATUS.get(m["status"], ("", "#777"))
+            u = m.get("unit", "°")
+            tgt = f"target {m['target'][0]:g}–{m['target'][1]:g}{u}" if m.get("target") else ""
+            put(0.05, m["label"], 9, adv=False)
+            put(0.52, f"{m['value']:.0f}{u}", 9, adv=False, weight="bold")
+            put(0.61, tgt, 8, adv=False, color="#555")
+            put(0.85, lbl, 9, weight="bold", color=col)
+        gap(10)
+        put(0.05, "What to change, in order", 13, weight="bold")
+        gap(2)
+        for n, r in enumerate(recs, 1):
+            put(0.05, wrap(f"{n}. {r['area']}: {r['action']}", 8.5), 8.5)
+            gap(4)
+        gap(8)
+        put(0.05, "Aero", 13, weight="bold")
+        gap(2)
+        if cda is None:
+            put(0.05, "Add your weight in Rider profile (or run CFD / a field test) for aero numbers.", 9)
+        else:
+            put(0.05, wrap(f"CdA {cda:.3f} m² ({src}). {mass:.0f} kg rider + bike, Crr {ride['crr']}, "
+                           f"air {ride['rho']:.3f} kg/m³, 2.5% drivetrain loss.", 9), 9)
+            v40 = 40 / 3.6
+            p40 = power_parts(v40, cda, mass, ride["rho"], ride["crr"])
+            drag = 0.5 * ride["rho"] * cda * v40**2
+            gap(3)
+            put(0.05, wrap(f"At 40 km/h (24.9 mph): drag {drag:.1f} N ({drag * 0.2248:.1f} lbf). "
+                           f"{p40['aero_W']:.0f} W to push the air + {p40['rolling_W']:.0f} W tyres + "
+                           f"{p40['drivetrain_W']:.0f} W drivetrain = {p40['total_W']:.0f} W at the pedals.", 9.5),
+                9.5, weight="bold")
+            gap(5)
+            put(0.05, "Pedal power to hold (air part)", 9, adv=False, weight="bold")
+            put(0.52, "Speed and time at", 9, weight="bold")
+            for kmh, P in zip((30, 35, 40, 45), (150, 200, 250, 300)):
+                pp = power_parts(kmh / 3.6, cda, mass, ride["rho"], ride["crr"])
+                v = speed_for(P, cda, mass, ride["rho"], ride["crr"])
+                put(0.05, f"{kmh} km/h ({kmh * MPH:.1f} mph): {pp['total_W']:.0f} W ({pp['aero_W']:.0f} W)", 9,
+                    adv=False)
+                put(0.52, f"{P} W: {v * 3.6:.1f} km/h ({v * 3.6 * MPH:.1f} mph), 40 km {hms(40000 / v)}, "
+                    f"112 mi {hms(180000 / v)}", 9)
+            if widths:
+                gap(5)
+                put(0.05, wrap("Body widths from the diagonal view (centre to centre): " + ", ".join(
+                    f"{k.replace('_', ' ')} {v * 100:.0f} cm" for k, v in widths.items()
+                    if k in ("shoulder", "elbow", "hip", "knee")), 8.5), 8.5)
+            if sweep and sweep.get("position"):
+                gap(5)
+                put(0.05, "Position changes tested in CFD (watts saved at 25 mph, time over 112 mi at 250 W)", 9,
+                    weight="bold")
+                for r in sweep["position"][:4]:
+                    put(0.05, f"{r['label']}: {r['w_saved_25mph']:+.1f} W, {r['s_saved_180k'] / 60:+.1f} min", 9)
+            if src != "field test":
+                gap(4)
+                put(0.05, "Model numbers: a field test (Measure real CdA tab) makes these your real watts.", 7.5,
+                    color="#777")
+        return y[0], texts
+
+    scale = 1.0
+    for _ in range(5):
+        bottom, texts = draw(scale)
+        if bottom >= 0.02:
+            break
+        for t in texts:
+            t.remove()
+        scale *= 0.9
 
     out_path = Path(out_path or report_dir / ("perlustro_report_combined.pdf" if multi else "perlustro_report.pdf"))
     fig.savefig(out_path)

@@ -55,8 +55,12 @@ def combined_summary(results, mode_of: str) -> None:
                  "diagonal": "body widths for CFD"}[x.view]} for x in results]
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     order = {area: i for i, (area, _, _) in enumerate(coach_mod.PRIORITY)}
+    side0 = next((x for x in ok if x.view == "side"), None)
+    # Front-view hip rock points at saddle height; trust the side view's knee angle over it.
+    knee_ok = bool(side0) and any(s.metric == "knee_extension_bdc" and s.status in ("in_target", "acceptable")
+                                  for s in side0.scores)
     recs = [(order.get(rec.area, 99), rec, x) for x in ok if x.view in ("side", "front")
-            for rec in x.recommendations if rec.action]
+            for rec in x.recommendations if rec.action and not (knee_ok and rec.area == "Hip stability")]
     recs.sort(key=lambda t: t[0])
     seen = set()
     shown = 0
