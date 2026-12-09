@@ -43,6 +43,35 @@ def video_length(path: Path) -> float:
 SNAP_W = 380   # px: snapshots and before/after pictures (portrait phone videos are tall)
 
 
+def flow3d_view(case: Path) -> None:
+    """3D streamlines + surface pressure for a finished CFD case."""
+    d = case / "results" / "3d"
+    key = f"flow3d_{case}"
+    if st.button("Make 3D flow pictures (about 30 s)", key=key):
+        with st.spinner("Tracing streamlines around the rider..."):
+            try:
+                from perlustro import flow3d
+                flow3d.make(case)
+            except Exception as e:
+                import traceback
+                st.error(f"Could not make the 3D view: {e}")
+                st.code(traceback.format_exc()[-2500:], language="text")
+    pngs = sorted(d.glob("flow3d_*.png"))
+    if pngs:
+        st.caption("Lines show the air, coloured by its speed compared with yours (blue = slowed down, the wake). "
+                   "The body is coloured by pressure: red pushes you back, blue is suction pulling from behind.")
+        for i in range(0, len(pngs), 2):
+            cols = st.columns(2)
+            for c, p in zip(cols, pngs[i:i + 2]):
+                c.image(str(p), use_container_width=True)
+    if (d / "flow3d.html").exists():
+        import streamlit.components.v1 as components
+        with st.expander("Spin it in 3D (drag to rotate, scroll to zoom)"):
+            components.html((d / "flow3d.html").read_text(), height=650)
+        st.download_button("Download the 3D view (.html)", (d / "flow3d.html").read_bytes(),
+                           file_name=f"flow3d_{case.parent.name}.html", mime="text/html", key=key + "_dl")
+
+
 def combined_summary(results, mode_of: str) -> None:
     """One summary across several videos of the same position: fit angles from the
     side view, knee tracking from the front, widths from the diagonal."""
@@ -449,6 +478,7 @@ with tab_now:
                         cols = st.columns(2)
                         for c, pname in zip(cols, pics[i:i + 2]):
                             c.image(str(res / f"{pname}.png"), use_container_width=True)
+                    flow3d_view(res.parent)
 
         sweeps = sorted((OUTPUT / "sweeps").glob("*/sweep_summary.md"), reverse=True)
         if sweeps:
@@ -457,6 +487,12 @@ with tab_now:
                 st.markdown(pick.read_text().split("\n", 2)[2])
                 if (pick.parent / "sweep_chart.png").exists():
                     st.image(str(pick.parent / "sweep_chart.png"), use_container_width=True)
+                cases = sorted(c.parent for c in pick.parent.glob("**/case_info.json")
+                               if any(c.parent.glob("[1-9]*/U")))
+                if cases:
+                    case = st.selectbox("3D flow for case", cases,
+                                        format_func=lambda c: str(c.relative_to(pick.parent)))
+                    flow3d_view(case)
         else:
             pick = None
         if st.button("Make a one-page PDF report"):
