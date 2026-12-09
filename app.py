@@ -86,6 +86,24 @@ def combined_summary(results, mode_of: str) -> None:
         st.caption("Widths from the diagonal view: " + ", ".join(
             f"{k.replace('_', ' ')} {v * 100:.0f} cm" for k, v in w.items()
             if k in ("shoulder", "elbow", "hip", "knee")) + ". These go into the CFD model.")
+    if st.button("Make a one-page PDF report of all these views"):
+        import time as _t
+        from perlustro import report_pdf
+        out = OUTPUT / f"{_t.strftime('%Y-%m-%d_%H%M%S')}_combined"
+        out.mkdir(parents=True, exist_ok=True)
+        sweeps = sorted((OUTPUT / "sweeps").glob("*/sweep_summary.json"), reverse=True)
+        try:
+            st.session_state.pdf_combined = str(report_pdf.build(
+                [x.out_dir for x in results], prof, sweep_dir=sweeps[0].parent if sweeps else None,
+                out_path=out / "perlustro_report_combined.pdf"))
+        except Exception as e:
+            import traceback
+            st.error(f"Could not make the PDF: {e}")
+            st.code(traceback.format_exc()[-2500:], language="text")
+    pdfc = st.session_state.get("pdf_combined")
+    if pdfc and Path(pdfc).exists():
+        st.download_button("Download the combined PDF report", Path(pdfc).read_bytes(), file_name=Path(pdfc).name,
+                           mime="application/pdf")
     st.divider()
 
 
@@ -197,6 +215,7 @@ with tab_now:
     if go:
         st.session_state.pop("cfd_zip", None)
         st.session_state.pop("pdf", None)
+        st.session_state.pop("pdf_combined", None)
         results = []
         for n, j in enumerate(jobs, 1):
             label = f"Video {n} of {len(jobs)} ({j['video'].name}): tracking joints…" if len(jobs) > 1 \

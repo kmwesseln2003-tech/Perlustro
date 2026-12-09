@@ -339,3 +339,24 @@ def test_diagonal_widths_reach_the_cfd_body():
     a = analysis.analyse(track, rules.measures(rules.load_rules()))
     p = cfd.pose_from_video(a, 1.8, widths={"knee": 0.30, "elbow": 0.24, "shoulder": 0.36})
     assert abs(p.joints["near_knee"][1] - 0.15) < 1e-9 and abs(p.joints["far_elbow"][1] + 0.12) < 1e-9
+
+
+def test_combined_pdf_report(tmp_path):
+    import json
+    from perlustro import profile, report_pdf
+    dirs = []
+    for view, metrics, recs, extra in (
+        ("side", [{"label": "Knee", "value": 140, "unit": "°", "target": [140, 148], "status": "in_target"}],
+         [{"area": "Reach", "why": "", "action": "Pads 1 cm forward"}], {}),
+        ("front", [{"label": "Knee travel left vs right", "value": 40, "unit": "%", "target": [0, 30],
+                    "status": "acceptable"}], [{"area": "Knee tracking", "why": "", "action": "Check cleats"}], {}),
+        ("diagonal", [], [], {"widths_m": {"knee": 0.22, "hip": 0.22}}),
+    ):
+        d = tmp_path / view
+        d.mkdir()
+        (d / "report.json").write_text(json.dumps({
+            "video": f"{view}.mov", "view": view, "mode": "triathlon", "created": "today", "view_ok": True,
+            "headline": "", "recommendations": recs, "metrics": metrics, "aero": {"cda_mid": 0.26}, **extra}))
+        dirs.append(d)
+    pdf = report_pdf.build(dirs, profile.Profile(weight_kg=90))
+    assert pdf.name == "perlustro_report_combined.pdf" and pdf.read_bytes()[:4] == b"%PDF"
