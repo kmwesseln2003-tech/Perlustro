@@ -360,3 +360,26 @@ def test_combined_pdf_report(tmp_path):
         dirs.append(d)
     pdf = report_pdf.build(dirs, profile.Profile(weight_kg=90))
     assert pdf.name == "perlustro_report_combined.pdf" and pdf.read_bytes()[:4] == b"%PDF"
+
+
+def test_flow3d_streamlines_and_html(tmp_path):
+    """Streamlines on a synthetic field go around a sphere, and both outputs get written."""
+    import pytest
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("plotly")
+    import numpy as np
+    from perlustro import flow3d
+    g = pv.ImageData(dimensions=(60, 30, 30), spacing=(0.05,) * 3, origin=(-2.0, -0.75, 0.0))
+    U = np.tile([-10.0, 0, 0], (g.n_points, 1))
+    inside = np.linalg.norm(g.points - [0, 0, 0.7], axis=1) < 0.25
+    U[inside] = 0
+    g["U"] = U
+    s = pv.Sphere(radius=0.25, center=(0, 0, 0.7))
+    s["Cp"] = (s.points[:, 0] - 0) / 0.25
+    surfaces = {"rider": s}
+    sl = flow3d.streamlines(g, 10.0, surfaces, ny=3, nz=5)
+    assert sl.n_points > 50
+    pngs = flow3d.render_png(surfaces, sl, tmp_path / "3d")
+    assert all(p.exists() and p.stat().st_size > 10000 for p in pngs)
+    html = flow3d.render_html(surfaces, sl, tmp_path / "3d" / "flow3d.html")
+    assert html.stat().st_size > 1_000_000
