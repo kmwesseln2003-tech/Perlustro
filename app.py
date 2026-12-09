@@ -420,6 +420,33 @@ with tab_now:
                 use_outline = st.checkbox("Measure body thickness from the video outline", value=r.view == "side",
                                           disabled=r.view != "side",
                                           help="Tape measurements in Rider profile take priority over this.")
+                # A 3D scan of the rider (phone app) in place of the modelled body
+                SCANS = OUTPUT / "scans"
+                SCANS.mkdir(parents=True, exist_ok=True)
+                up = st.file_uploader("3D scan of you on the bike (optional: OBJ, PLY, GLB or STL)",
+                                      type=["obj", "ply", "glb", "stl"],
+                                      help="Scaniverse or Polycam on the iPhone: someone walks around you holding "
+                                           "your position with the cranks level. Export as OBJ or PLY.")
+                if up is not None and not (SCANS / up.name).exists():
+                    (SCANS / up.name).write_bytes(up.getvalue())
+                scan_files = sorted(p for p in SCANS.iterdir() if p.suffix.lower() in (".obj", ".ply", ".glb", ".stl"))
+                scan_pick = st.selectbox("Body shape", ["Model from the video"] + [p.name for p in scan_files])
+                nudge = None
+                if scan_pick != "Model from the video":
+                    from perlustro import scan as scan_mod
+                    st.caption("The scan replaces the modelled rider and bike; the spinning model wheels stay. "
+                               "It is lined up automatically. Check the preview after building and nudge if needed. "
+                               "Scans are taken with the cranks level, so only the 0° case uses it.")
+                    with st.popover("Nudge the scan"):
+                        c1, c2 = st.columns(2)
+                        nudge = scan_mod.Nudge(
+                            dx=c1.number_input("Forward (cm)", -30.0, 30.0, 0.0, 0.5) / 100,
+                            dz=c2.number_input("Up (cm)", -20.0, 20.0, 0.0, 0.5) / 100,
+                            dy=c1.number_input("Left (cm)", -10.0, 10.0, 0.0, 0.5) / 100,
+                            yaw_deg=c2.number_input("Turn (°)", -10.0, 10.0, 0.0, 0.5),
+                            flip=c1.checkbox("Rider faces the wrong way"),
+                            low_keep=c2.number_input("Trainer cut, keep within (cm) of bike", 2.0, 15.0, 4.5,
+                                                     0.5) / 100)
                 if st.button("Build CFD model", disabled=not angles):
                     from perlustro import cfd, openfoam
                     import shutil
@@ -445,10 +472,15 @@ with tab_now:
                                 half = (prof.pad_width_cm or 20) / 200
                             else:
                                 half = (prof.hood_width_cm or 40) / 200
-                            cfd.export(a, prof.height_cm / 100, d / "geometry", ang, half, body, bike=gnew,
+                            use_scan = nudge is not None and ang == 0
+                            geo = d / ("geometry_model" if use_scan else "geometry")
+                            cfd.export(a, prof.height_cm / 100, geo, ang, half, body, bike=gnew,
                                        widths=widths,
                                        helmet={"TT (long tail)": "tt", "Road": "road"}.get(helmet, "none"),
                                        aero_bars=r.mode == "triathlon")
+                            if use_scan:
+                                st.session_state.scan_info = scan_mod.prepare(SCANS / scan_pick, geo,
+                                                                              d / "geometry", nudge)
                             mass = (prof.weight_kg + gnew.bike_weight_kg) if prof.weight_kg else None
                             openfoam.write_case(d / "geometry", d / "openfoam_case", cores=cores, mass_kg=mass,
                                                 ride=prof.ride())
@@ -464,6 +496,15 @@ with tab_now:
                                 f"{k.replace('_', ' ')} {v * 100:.0f} cm" for k, v in got.items())
                                 + (". Not used (overlapping body parts): " + ", ".join(k.replace('_', ' ') for k in rej)
                                    if rej else ""))
+                    si = st.session_state.get("scan_info")
+                    if si and Path(si["dir"]).exists():
+                        st.markdown(f"**Scan used: {si['file']}**. Lined up with the video model to "
+                                    f"{si['fit_error_m'] * 1000:.0f} mm. Frontal area {si['frontal_area']:.3f} m² "
+                                    f"(video model {si['model_frontal_area']:.3f} m²).")
+                        if si["fit_error_m"] > 0.03:
+                            st.warning("The scan doesn't line up well with the video model. Check the preview "
+                                       "and nudge it, or tick 'Rider faces the wrong way'.")
+                        st.image(str(Path(si["dir"]) / "scan_preview.png"), use_container_width=True)
                     st.download_button("Download CFD files (.zip)", z.read_bytes(), file_name=z.name)
                     st.code(f'cd "{z.parent / "cfd" / "crank_000" / "openfoam_case"}"\n./run_docker.sh',
                             language="bash")
