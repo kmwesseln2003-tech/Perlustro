@@ -383,3 +383,42 @@ def test_flow3d_streamlines_and_html(tmp_path):
     assert all(p.exists() and p.stat().st_size > 10000 for p in pngs)
     html = flow3d.render_html(surfaces, sl, tmp_path / "3d" / "flow3d.html")
     assert html.stat().st_size > 1_000_000
+
+
+def test_scan_import_lines_up_and_cuts_trainer(tmp_path):
+    """A fake phone scan (y-up, millimetres, turned, with floor and trainer) comes
+    out upright, lined up with the model, without the trainer, and closed."""
+    import json
+    import pytest
+    pytest.importorskip("pyvista")
+    pytest.importorskip("scipy")
+    import numpy as np
+    import trimesh
+    from perlustro import bike, cfd, scan
+    track, _ = synthetic_track()
+    a = analysis.analyse(track, rules.measures(rules.load_rules()))
+    geo = tmp_path / "geo"
+    cfd.export(a, 1.80, geo, helmet="tt")
+    meta = json.loads((geo / "parts.json").read_text())
+    parts = [trimesh.load(geo / f) for f in ("rider.stl", "frame.stl", "wheel_front.stl")]
+    hx, _, hz = meta["hubs"]["wheel_rear"]
+    trainer = trimesh.creation.box([0.2, 0.25, hz - 0.03])     # direct-drive unit under the rear hub
+    trainer.apply_translation([hx, 0, (hz - 0.03) / 2])
+    floor = trimesh.creation.box([3, 2, 0.01])
+    floor.apply_translation([0, 0, -0.005])
+    s = trimesh.util.concatenate(parts + [trainer, floor])
+    s.apply_transform(trimesh.transformations.rotation_matrix(np.radians(30), [0, 0, 1]))
+    s.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    s.apply_scale(1000)
+    s.export(tmp_path / "scan.obj")
+    info = scan.prepare(tmp_path / "scan.obj", geo, tmp_path / "out", scan.Nudge(pitch=0.008))
+    assert info["floor_found"] and info["watertight"]
+    assert info["fit_error_m"] < 0.015
+    rider = trimesh.load(tmp_path / "out" / "rider.stl")
+    frame = trimesh.load(tmp_path / "out" / "frame.stl")
+    both = trimesh.util.concatenate([rider, frame])
+    low = both.vertices[both.vertices[:, 2] < hz]
+    # nothing of the trainer box under the rear hub
+    in_trainer = (np.abs(low[:, 0] - hx) < 0.07) & (np.abs(low[:, 1]) < 0.1) & (low[:, 2] < hz - 0.1)
+    assert in_trainer.sum() < 20
+    assert (tmp_path / "out" / "scan_preview.png").exists()
