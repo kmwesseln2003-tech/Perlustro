@@ -45,17 +45,81 @@ class Nudge:
     pitch: float = 0.005               # voxel size
 
 
-def load(path: Path):
+POINT_EXT = (".xyz", ".txt", ".dat", ".csv", ".pts", ".asc")
+
+
+def _read_point_text(path: Path, max_points: int) -> np.ndarray:
+    """x y z per line (more columns are ignored). Header lines (Tecplot
+    TITLE/VARIABLES/ZONE, comments) are skipped."""
+    rows = []
+    with open(path, "r", errors="ignore") as f:
+        for line in f:
+            parts = line.replace(",", " ").replace(";", " ").split()
+            if len(parts) < 3:
+                continue
+            try:
+                rows.append((float(parts[0]), float(parts[1]), float(parts[2])))
+            except ValueError:
+                continue
+    pts = np.asarray(rows, float)
+    if len(pts) == 0:
+        raise ValueError(f"No x y z points found in {path}.")
+    return pts
+
+
+def load_points(path: Path, pitch: float = 0.005, max_points: int = 6_000_000) -> tuple[np.ndarray, str]:
+    """Dense points on the scan surface, in metres. Meshes (OBJ, PLY, GLB, STL)
+    are sampled; point clouds (PLY without faces, XYZ/TXT/DAT) are used as is."""
     import trimesh
-    m = trimesh.load(str(path), force="mesh", process=True)
-    if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
-        raise ValueError(f"{path} has no surface in it. Export the scan as OBJ, PLY, GLB or STL.")
-    ext = float(np.max(m.extents))
+    path = Path(path)
+    if path.suffix.lower() in POINT_EXT:
+        pts, kind = _read_point_text(path, max_points), "points"
+    else:
+        m = trimesh.load(str(path), process=False)
+        if isinstance(m, trimesh.Scene):
+            m = m.to_geometry() if hasattr(m, "to_geometry") else m.dump(concatenate=True)
+        if isinstance(m, trimesh.Trimesh) and len(m.faces):
+            kind = "mesh"
+            ext = float(np.max(m.extents))
+            k = 0.001 if ext > 50 else 0.01 if ext > 5 else 1.0
+            n = int(min(max_points, m.area * k * k / (pitch * pitch) * 6))
+            pts = np.asarray(trimesh.sample.sample_surface(m, max(n, 50000), seed=0)[0])
+        elif hasattr(m, "vertices") and len(m.vertices):
+            pts, kind = np.asarray(m.vertices, float), "points"
+        else:
+            raise ValueError(f"{path.name} has no surface or points in it. Export as OBJ, PLY, GLB or STL.")
+    pts = pts[np.all(np.isfinite(pts), axis=1)]
+    if len(pts) > max_points:
+        pts = pts[np.random.default_rng(0).choice(len(pts), max_points, replace=False)]
+    ext = float(np.max(np.ptp(pts, axis=0)))
     if ext > 50:        # millimetres
-        m.apply_scale(0.001)
+        pts = pts * 0.001
     elif ext > 5:       # centimetres
-        m.apply_scale(0.01)
-    return m
+        pts = pts * 0.01
+    return pts, kind
+
+
+def _sub(pts: np.ndarray, n: int, seed: int = 0) -> np.ndarray:
+    if len(pts) <= n:
+        return pts
+    return pts[np.random.default_rng(seed).choice(len(pts), n, replace=False)]
+
+
+def _guess_up(pts: np.ndarray) -> np.ndarray:
+    """No floor in the scan: the lowest points are the two tyres, which lie in
+    a line about a wheelbase long and only a tyre wide. Try each axis."""
+    best, best_score = np.array([0.0, 0, 1]), -np.inf
+    for ax in range(3):
+        for sgn in (1, -1):
+            h = pts[:, ax] * sgn
+            bot = pts[h < np.percentile(h, 2)]
+            ext = sorted(np.ptp(bot[:, o]) for o in range(3) if o != ax)
+            score = (ext[1] / (ext[0] + 0.01)) if ext[1] > 0.7 else -1.0
+            if score > best_score:
+                best = np.zeros(3)
+                best[ax] = sgn
+                best_score = score
+    return best
 
 
 def _surface_points(m, n: int = 60000, seed: int = 0) -> np.ndarray:
@@ -106,30 +170,33 @@ def _rz(deg: float) -> np.ndarray:
     return np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
 
 
-def upright(m, floor_found_min: float = 0.03):
+def upright(pts: np.ndarray, floor_found_min: float = 0.03):
     """Stand the scan on the floor (z up, floor at z = 0) and point it along +x."""
-    pts = _surface_points(m)
-    n, d, frac = floor_plane(pts)
-    if frac < floor_found_min:   # no floor in the scan: assume the app's y-up convention
-        n, d = np.array([0.0, 1.0, 0.0]), -pts[:, 1].min()
-    T = np.eye(4)
-    T[:3, :3] = _rot_to(n, np.array([0.0, 0, 1]))
-    m = m.copy()
-    m.apply_transform(T)
-    m.apply_translation([0, 0, d])      # floor to z = 0
-    p = _surface_points(m)
-    body = p[p[:, 2] > 0.25]            # leave out floor and trainer
+    sp = _sub(pts, 60000)
+    n, d, frac = floor_plane(sp)
+    # a floor has the whole scan on one side of it (a disc wheel or a flat wall doesn't)
+    found = frac >= floor_found_min and float(np.mean(sp @ n + d < -0.03)) < 0.01
+    if not found:
+        n = _guess_up(sp)
+    R = _rot_to(n, np.array([0.0, 0, 1]))
+    pts = pts @ R.T
+    sp = _sub(pts, 60000)
+    if found:
+        pts = pts + [0, 0, d]
+    else:   # no floor: lowest tyre point sits on the road
+        pts = pts - [0, 0, np.percentile(sp[:, 2], 0.05)]
+    sp = _sub(pts, 60000)
+    body = sp[sp[:, 2] > 0.25]            # leave out floor and trainer
     xy = body[:, :2] - body[:, :2].mean(0)
     _, _, vt = np.linalg.svd(xy, full_matrices=False)
-    ax = vt[0]
-    ang = np.degrees(np.arctan2(ax[1], ax[0]))
-    m.apply_transform(_h(_rz(-ang)))
-    p = _surface_points(m)
-    body = p[p[:, 2] > 0.25]
+    ang = np.degrees(np.arctan2(vt[0][1], vt[0][0]))
+    pts = pts @ _rz(-ang).T
+    sp = _sub(pts, 60000)
+    body = sp[sp[:, 2] > 0.25]
     top = body[body[:, 2] > np.percentile(body[:, 2], 95)]
     if top[:, 0].mean() < body[:, 0].mean():   # head end should be forward (+x)
-        m.apply_transform(_h(_rz(180)))
-    return m, frac >= floor_found_min
+        pts = pts @ _rz(180).T
+    return pts, bool(found)
 
 
 def _h(R: np.ndarray, t=(0, 0, 0)) -> np.ndarray:
@@ -168,7 +235,7 @@ def icp_yaw(src: np.ndarray, dst: np.ndarray, iters: int = 40, trim: float = 0.8
     return R, t, float(np.median(dist))
 
 
-def solidify(m, geom_meta: dict, nudge: Nudge, model_pts: tuple | None = None):
+def solidify(pts: np.ndarray, geom_meta: dict, nudge: Nudge, model_pts: tuple | None = None):
     """Voxel solid of the scan with floor, trainer and wheels cut away."""
     from scipy import ndimage
     p = nudge.pitch
@@ -178,12 +245,10 @@ def solidify(m, geom_meta: dict, nudge: Nudge, model_pts: tuple | None = None):
     hx = [h[0] for h in hubs.values()]
     box_lo = np.array([min(hx) - R - 0.25, -0.6, 0.0])
     box_hi = np.array([max(hx) + R + 0.35, 0.6, 2.3])
-    lo = np.maximum(m.bounds[0] - 4 * p, box_lo)
-    hi = np.minimum(m.bounds[1] + 4 * p, box_hi)
+    lo = np.maximum(pts.min(0) - 4 * p, box_lo)
+    hi = np.minimum(pts.max(0) + 4 * p, box_hi)
     lo[2] = 0.0
     dims = np.ceil((hi - lo) / p).astype(int) + 1
-    area = float(m.area)
-    pts = _surface_points(m, int(min(8e6, area / (p * p) * 6)))
     pts = pts[np.all((pts >= lo) & (pts <= hi), axis=1)]
     ijk = np.floor((pts - lo) / p).astype(int)
     ok = np.all((ijk >= 0) & (ijk < dims), axis=1)
@@ -294,22 +359,19 @@ def prepare(scan_path: Path, geometry_dir: Path, out_dir: Path, nudge: Nudge | N
     model_rider = trimesh.load(geometry_dir / "rider.stl")
     model_frame = trimesh.load(geometry_dir / "frame.stl")
 
-    m = load(scan_path)
-    m, floor_found = upright(m)
+    pts, kind = load_points(scan_path, nudge.pitch)
+    pts, floor_found = upright(pts)
     if nudge.flip:
-        m.apply_transform(_h(_rz(180)))
-    sp = _surface_points(m, 40000)
+        pts = pts @ _rz(180).T
+    sp = _sub(pts, 40000)
     src = sp[sp[:, 2] > 0.3]           # above the trainer
     dst = np.vstack([_surface_points(model_rider, 30000), _surface_points(model_frame, 10000)])
     dst = dst[dst[:, 2] > 0.3]
-    # start with the scan's top (helmet) over the model's top, then ICP
     R, t, err = icp_yaw(src, dst)
-    m.apply_transform(_h(R, t))
-    m.apply_transform(_h(_rz(nudge.yaw_deg)))
-    m.apply_translation([nudge.dx, nudge.dy, nudge.dz])
-
+    pts = pts @ R.T + t
+    pts = pts @ _rz(nudge.yaw_deg).T + [nudge.dx, nudge.dy, nudge.dz]
     near = (_surface_points(model_rider, 150000, 3), _surface_points(model_frame, 80000, 4))
-    vox, lo, p = solidify(m, meta, nudge, near)
+    vox, lo, p = solidify(pts, meta, nudge, near)
     solid = surface_from_voxels(vox, lo, p)
     rider, frame = split_parts(solid, model_rider, model_frame)
 
@@ -324,7 +386,7 @@ def prepare(scan_path: Path, geometry_dir: Path, out_dir: Path, nudge: Nudge | N
     wheels = [trimesh.load(geometry_dir / f"{w}.stl") for w in ("wheel_front", "wheel_rear")]
     total = trimesh.util.concatenate([solid, *wheels])
     _write_stl(total, out_dir / "rider_bike.stl", "perlustro_scan_bike")
-    info = {"file": Path(scan_path).name, "floor_found": floor_found, "fit_error_m": err,
+    info = {"file": Path(scan_path).name, "kind": kind, "points": int(len(pts)), "floor_found": floor_found, "fit_error_m": err,
             "faces": int(len(solid.faces)), "watertight": bool(solid.is_watertight),
             "nudge": asdict(nudge), "height_top_m": float(solid.bounds[1][2])}
     new_meta = {**meta, "rider_frontal_area": projected_area(rider),
