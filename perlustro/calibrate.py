@@ -108,6 +108,10 @@ def _ride(t, p, v, alt, dist, source):
         alt = None
     if dist is not None and np.isnan(dist).mean() > 0.5:
         dist = None
+    if np.isnan(p).mean() > 0.5 or not np.nanmax(p) > 0:
+        # Without this, missing power reads as 0 W and the fit returns a made-up CdA.
+        raise ValueError("This ride has no usable power data. Measuring CdA needs a power meter that was "
+                         "paired and recording for the ride.")
     p = np.nan_to_num(p, nan=0.0)
     if np.isnan(v).mean() > 0.5:
         raise ValueError("This ride has no speed data. Calibration needs a speed sensor or GPS speed.")

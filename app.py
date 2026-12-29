@@ -651,6 +651,7 @@ with tab_cda:
                "real drag area. Once saved, watts and speeds everywhere in the app use it.")
     with st.expander("How to ride the test", expanded=False):
         st.markdown("""
+- You need a **power meter** (pedals, crank or hub) paired to your bike computer. Heart rate and GPS alone can't give a CdA.
 - Use a **quiet road loop or out-and-back** of 1–3 km with no stop signs. Gentle hills are fine.
 - Pick a **calm day** (wind under about 10 km/h / 6 mph). Wind is the biggest source of error.
 - Ride **3–5 laps holding your aero position**, without braking. Vary your effort a little between laps.
