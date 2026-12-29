@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from perlustro import calibrate
 
@@ -34,3 +35,12 @@ def test_reads_csv(tmp_path):
     r = calibrate.read_ride(p)
     assert r.altitude is not None and len(r.t) == len(ride.t)
     assert abs(calibrate.fit(r, 84.0, crr=0.0045).cda - 0.27) < 0.005
+
+
+@pytest.mark.parametrize("power", [np.nan, 0.0])
+def test_rejects_ride_without_power(tmp_path, power):
+    ride = calibrate.synthetic_ride(laps=1)
+    p = tmp_path / "ride.csv"
+    pd.DataFrame({"time": ride.t, "power": power, "speed": ride.speed, "altitude": ride.altitude}).to_csv(p, index=False)
+    with pytest.raises(ValueError, match="no usable power"):
+        calibrate.read_ride(p)
